@@ -24,6 +24,7 @@ class BuildFreshness(unittest.TestCase):
         (self.source / "src/main.rs").write_text(
             'fn main() { println!("{}", env!("GOVEE_CI_TAG")); }\n')
         self.env = os.environ.copy()
+        self.env["CARGO_TERM_COLOR"] = "never"
         self.env.pop("GOVEE_CI_TAG", None)
         self.env.pop("CARGO_TARGET_DIR", None)
 
