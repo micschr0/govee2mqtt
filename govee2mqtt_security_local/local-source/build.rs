@@ -16,12 +16,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=GOVEE_CI_TAG");
     let ci_tag = if let Ok(env) = std::env::var("GOVEE_CI_TAG") {
         env.trim().to_string()
-    } else if let Ok(tag) = std::fs::read_to_string("../SOURCE_TAG") {
-        watch("../SOURCE_TAG");
-        tag.trim().to_string()
     } else {
-        // Watch existing parents so creation of an optional version file is detected.
-        watch("..");
+        // Watch the source tree so creation of an optional tag file is detected.
+        watch(".");
         if let Ok(tag) = std::fs::read(".tag") {
             String::from_utf8(tag)
                 .unwrap_or_default()

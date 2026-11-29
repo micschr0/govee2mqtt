@@ -1,5 +1,27 @@
 # Changes
 
+## 2026.11.26
+
+- Add LAN RGB controls for the three logical H60C1 segments and a batched
+  MQTT command. Dedicated white and device-reported segment state remain
+  unsupported.
+
+## 2026.11.25
+
+- Refresh the Store package version. Application behavior is unchanged.
+- The repository adds an offline H60C1 acceptance kit. Independent H60C1 zones
+  are not included in the add-on.
+
+## 2026.11.24
+
+- Advertise the H60C1 whole-light white temperature range of 2700–6500 K in
+  Home Assistant. Round the cool end inward so slider values stay in range.
+- Update the `url` dependency for RUSTSEC-2026-0592 and install the fixed Debian
+  `zlib1g` in the add-on image (DSA-6613-1).
+- Keep Git revision identifiers in local builds and package versions in
+  container builds.
+- Independent H60C1 zones are not included.
+
 ## 2026.11.23
 
 - Use Rust 1.100.0, updated direct dependencies and pinned Debian 13 build and

@@ -38,8 +38,10 @@ class BuildFreshness(unittest.TestCase):
                                    cwd=source).stdout.strip()
         return result.stderr, version
 
-    def test_source_tag_is_fresh_and_environment_changes_are_observed(self):
+    def test_explicit_tag_is_fresh_and_environment_changes_are_observed(self):
         (self.root / "SOURCE_TAG").write_text("store-version\n")
+        (self.source / ".tag").write_text("archive-version\n")
+        self.env["GOVEE_CI_TAG"] = "store-version"
         self.assertEqual(self.build()[1], "store-version")
         output, version = self.build()
         self.assertNotIn("Dirty freshness-fixture", output)
@@ -47,11 +49,6 @@ class BuildFreshness(unittest.TestCase):
         self.env["GOVEE_CI_TAG"] = "override"
         self.assertEqual(self.build()[1], "override")
         del self.env["GOVEE_CI_TAG"]
-        self.assertEqual(self.build()[1], "store-version")
-        (self.root / "SOURCE_TAG").write_text("new-store-version\n")
-        self.assertEqual(self.build()[1], "new-store-version")
-        (self.root / "SOURCE_TAG").unlink()
-        (self.source / ".tag").write_text("archive-version\n")
         self.assertEqual(self.build()[1], "archive-version")
 
     def test_git_version_refreshes_after_commit_in_worktree(self):
@@ -66,7 +63,10 @@ class BuildFreshness(unittest.TestCase):
         self.run_command("git", "worktree", "add", "-qb", "test", str(worktree),
                          cwd=self.root)
         source = worktree / "local-source"
+        (worktree / "SOURCE_TAG").write_text("store-version\n")
         first = self.build(source)[1]
+        self.assertTrue(first.endswith(self.run_command(
+            "git", "rev-parse", "--short=8", "HEAD", cwd=worktree).stdout.strip()))
         self.assertEqual(first, self.build(source)[1])
         self.run_command("git", "commit", "--allow-empty", "-qm", "next",
                          cwd=worktree)
@@ -84,8 +84,7 @@ class BuildFreshness(unittest.TestCase):
         self.assertEqual(self.build(source)[1], "archive-version")
         (source / ".tag").write_text("updated-archive-version\n")
         self.assertEqual(self.build(source)[1], "updated-archive-version")
-        (worktree / "SOURCE_TAG").write_text("store-version\n")
-        self.assertEqual(self.build(source)[1], "store-version")
+        self.assertEqual(self.build(source)[1], "updated-archive-version")
 
     def test_git_dir_change_refreshes_version(self):
         for repo in (self.root / "first", self.root / "second"):
