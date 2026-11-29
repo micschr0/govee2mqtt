@@ -24,3 +24,13 @@ The trial did not establish physical zone mapping, preservation of other
 segments after a single-segment write, multi-bit masks in a single frame,
 dedicated white, per-zone brightness, segment readback, or persistence after
 an offline restart. The observation predates the bridge implementation.
+
+## Later Home Assistant observation
+
+The owner changed the color of one RGB segment in Home Assistant on their
+H60C1. On the lamp, the selected segment changed color and the other segments
+kept their colors. The firmware version for this test was not reported.
+
+This confirms a visible single-segment color change on this unit. It does not
+establish segment readback, physical zone mapping, dedicated white with side
+RGB, independent brightness or power control, or persistence after a restart.
