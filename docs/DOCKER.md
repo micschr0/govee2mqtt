@@ -6,7 +6,9 @@ include this project's changes.
 ## Prerequisites
 
 Requires Docker with Buildx and native or configured emulated execution for the
-target architecture. From the repository root:
+target architecture. From the repository root, run `mise run docker` to check
+package integrity and build the verification image for Docker's default platform.
+For a tagged image and an explicit platform:
 
 ```sh
 ./scripts/build-docker.sh linux/amd64 --load -t govee2mqtt:local

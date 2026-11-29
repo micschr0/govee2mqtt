@@ -1,0 +1,56 @@
+[vars]
+source_dir = "govee2mqtt_security_local/local-source"
+
+[tasks.check]
+description = "Check the Rust workspace"
+dir = "{{ vars.source_dir }}"
+run = '"${CARGO-cargo}" check --locked'
+
+[tasks.fmt]
+description = "Check Rust formatting"
+dir = "{{ vars.source_dir }}"
+run = '"${CARGO-cargo}" fmt --all -- --check'
+
+[tasks.clippy]
+description = "Lint all Rust targets with warnings treated as errors"
+dir = "{{ vars.source_dir }}"
+run = '"${CARGO-cargo}" clippy --locked --all-targets -- -D warnings'
+
+[tasks.test]
+description = "Run the Rust tests"
+dir = "{{ vars.source_dir }}"
+run = '"${CARGO-cargo}" test --locked'
+
+[tasks.build]
+description = "Build the Rust workspace"
+dir = "{{ vars.source_dir }}"
+run = '"${CARGO-cargo}" build --locked'
+
+[tasks.integrity]
+description = "Check the generated add-on metadata"
+run = "python3 scripts/check-store-source.py"
+
+[tasks.verify]
+description = "Run the Rust checks, package integrity and Python tests"
+run = [
+  { task = "fmt" },
+  { task = "clippy" },
+  { task = "test" },
+  { task = "build" },
+  { task = "integrity" },
+  "python3 -m unittest discover -s tests -v",
+]
+
+[tasks.runtime]
+description = "Run launcher, cloud recovery and bridge runtime fixture checks"
+depends = ["build"]
+run = [
+  "timeout 30s python3 -m unittest discover -s tests -p test_launcher.py -v",
+  'cd "{{ vars.source_dir }}" && "${CARGO-cargo}" test --locked platform_inventory_recovers_without_replacing_local_identity',
+  'cd "{{ vars.source_dir }}" && timeout --kill-after=5s 6m python3 -u ../../scripts/verify-runtime.py "${CARGO_TARGET_DIR:-target}/debug/govee"',
+]
+
+[tasks.docker]
+description = "Build the ordinary Docker image with the verification profile"
+depends = ["integrity"]
+run = "docker build --build-arg CARGO_PROFILE=verification -f Dockerfile govee2mqtt_security_local"

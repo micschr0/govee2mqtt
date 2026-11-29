@@ -4,8 +4,8 @@ Issue #1 retains the application in `govee2mqtt_security_local/local-source/`.
 Home Assistant builds with the add-on directory as its context, so this layout
 keeps every source input available to Supervisor without downloads, a registry
 image, or a separately maintained export. Ordinary Docker uses the same add-on
-directory as its build context and the same generated file allowlist. Root Make
-targets enter the application source directory.
+directory as its build context and the same generated file allowlist. Root mise
+tasks run Cargo from the application source directory.
 
 ## Reconciliation at 87fc74b36fe574957d17da08bada0345e4160182
 
@@ -34,7 +34,7 @@ old changelog was byte-identical to `docs/history/UPSTREAM-CHANGELOG.md`, where
 that history remains. The MIT license and vendored attribution remain intact.
 
 The root Dockerfile formerly consumed a host cross-built binary. It now builds
-these same sources. Build/cross scripts and Make targets use the authoritative
+these same sources. Build/cross scripts and mise tasks use the authoritative
 manifest; release scripts refer to the retained package. The exporter and its
 embedded PREPARE-SCRIPT copy are removed. No export or download is needed for
 store installation. Release actions still require separate human approval.

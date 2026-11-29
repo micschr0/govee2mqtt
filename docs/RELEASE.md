@@ -7,9 +7,9 @@ Docker builds. The authoritative changelog is in the add-on directory.
 
 ## Stable release gates
 
-1. Run `make verify` and `make runtime` in a disposable test environment against
-   the same clean candidate commit. Both honor `CARGO_TARGET_DIR`; the runtime
-   checks use local fixtures, not real devices or cloud services.
+1. Run `mise run verify` and `mise run runtime` in a disposable test environment
+   against the same clean candidate commit. Both honor `CARGO_TARGET_DIR`; the
+   runtime checks use local fixtures, not real devices or cloud services.
 2. Record GitHub Rust, Store integrity, Security and Package verification runs
    for that commit. Package verification builds both formats on amd64 and
    arm64, checks image architecture and embedded CalVer, and does not push images.

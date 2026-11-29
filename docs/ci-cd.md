@@ -9,7 +9,7 @@
 | `renovate.yml` | Scheduled or manual Renovate runs; requires `RENOVATE_APP_ID` and `RENOVATE_PRIVATE_KEY` |
 
 Rust CI runs on application and add-on packaging changes, root Dockerfile and
-ignore rules, Makefile, scripts, tests and its workflow. Integrity CI checks the
+ignore rules, `mise.toml`, scripts, tests and its workflow. Integrity CI checks the
 same package and exercises stale-input/version and persistence regressions.
 Cargo Audit also runs weekly. Pushes to `stable/*` run the release candidate
 checks on the pushed SHA without a pull request, tag or publishing workflow.
@@ -19,6 +19,8 @@ just to verify a candidate.
 ## Update rules
 
 - Rust toolchain and store builder are aligned on 1.100.0.
+- Rust CI pins mise separately. The project uses mise only to run tasks, so it
+  does not declare tool versions in `mise.toml` or need a `mise.lock`.
 - Actions are pinned to commit SHAs.
 - Both container recipes use Debian 13 (Trixie). Its main, updates and security
   snapshots are pinned; APT verifies signatures and fails if any index is missing.

@@ -8,7 +8,7 @@ on:
       - 'govee2mqtt_security_local/**'
       - 'Dockerfile'
       - '.dockerignore'
-      - 'Makefile'
+      - 'mise.toml'
       - 'scripts/**'
       - 'tests/**'
       - '.github/workflows/rust.yml'
@@ -18,7 +18,7 @@ on:
       - 'govee2mqtt_security_local/**'
       - 'Dockerfile'
       - '.dockerignore'
-      - 'Makefile'
+      - 'mise.toml'
       - 'scripts/**'
       - 'tests/**'
       - '.github/workflows/rust.yml'
@@ -51,8 +51,17 @@ jobs:
           workspaces: govee2mqtt_security_local/local-source
           cache-on-failure: true
 
+      - name: Install mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: '2026.11.14'
+          install: false
+          cache: false
+          add_shims_to_path: false
+          env: false
+
       - name: Verify source, tests and package
-        run: make verify
+        run: mise run verify
 
       - name: Docs
         working-directory: govee2mqtt_security_local/local-source
@@ -62,7 +71,7 @@ jobs:
 
       - name: Fixture runtime checks
         timeout-minutes: 8
-        run: make runtime
+        run: mise run runtime
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
