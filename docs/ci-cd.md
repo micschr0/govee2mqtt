@@ -16,6 +16,12 @@ checks on the pushed SHA without a pull request, tag or publishing workflow.
 Renovate is maintenance automation, not a candidate gate; do not dispatch it
 just to verify a candidate.
 
+When using Super Board, configure its merge gate to run the current
+[repository verification task](DEVELOPMENT.md) from the repository root. Use
+the gate with the reviewed PR head SHA (`--expect-head`) to verify against
+the current base before merging. A local gate pass does not replace the
+[candidate CI evidence](RELEASE.md#stable-release-gates).
+
 ## Update rules
 
 - Rust toolchain and store builder are aligned on 1.100.0.

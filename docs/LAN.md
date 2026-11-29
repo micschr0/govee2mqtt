@@ -39,10 +39,9 @@ Options and syntax: [LAN configuration](CONFIG.md#lan-api-control).
 
 When the bridge discovers an H60C1 over IPv4, Home Assistant discovers three RGB
 segment entities without a Govee account or API key. The numbering is logical,
-not a physical map. The [owner's test on firmware 1.01.27](qa/H60C1-RGB-OWNER-OBSERVATION.md)
-showed all three colors at once; it did not establish single-segment isolation
-or behavior on other firmware versions. Discovery checks the model, not the
-firmware version.
+not a physical map. [Owner observations](qa/H60C1-RGB-OWNER-OBSERVATION.md)
+cover both a bundled LAN write and a single-segment color change in Home
+Assistant. Discovery checks the model, not the firmware version.
 
 Use the original light entity for power, whole-lamp brightness and white
 temperature. The bridge ignores segment MQTT commands without an RGB color.

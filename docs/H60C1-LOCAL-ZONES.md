@@ -3,8 +3,9 @@
 Research for [#3](https://github.com/micschr0/govee2mqtt/issues/3), reviewed
 2026-11-11. Hardware execution and physical acceptance belong to
 [#10](https://github.com/micschr0/govee2mqtt/issues/10).
-The later [owner RGB observation](qa/H60C1-RGB-OWNER-OBSERVATION.md) adds
-evidence for bundled RGB, not for dedicated white or independent zone changes.
+The [owner RGB observations](qa/H60C1-RGB-OWNER-OBSERVATION.md) cover bundled
+and single-segment RGB. Independent control of dedicated bottom white and
+side RGB remains open.
 
 ## Original conclusion (2026-11-11): inconclusive
 

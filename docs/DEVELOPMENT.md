@@ -72,7 +72,6 @@ is needed; Git revisions plus content hashes record provenance.
 Run `mise run docker` to check integrity and build the ordinary image.
 [Docker](DOCKER.md) and [add-on verification](ADDON-VERIFICATION.md) use the
 non-release `verification` profile (dev, debug info off, incremental off).
-See [release and rollback](RELEASE.md); release builds, scripts, tags and
-publication require explicit human approval.
+See [release and rollback](RELEASE.md) for approval and candidate evidence.
 Image and fixture checks do not replace an isolated Supervisor upgrade or device
 acceptance; see the [security matrix](security/TEST-MATRIX.md).

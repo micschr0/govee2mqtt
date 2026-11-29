@@ -2,9 +2,8 @@
 
 Preparation for [#10](https://github.com/micschr0/govee2mqtt/issues/10), using
 [#3's inventory and protocol](../H60C1-LOCAL-ZONES.md). The
-[owner's bundled RGB trial](H60C1-RGB-OWNER-OBSERVATION.md) confirms three RGB
-segments on firmware `1.01.27`. Dedicated white, independent single-segment
-changes and the rest of #10's physical checks remain pending.
+[owner's RGB observations](H60C1-RGB-OWNER-OBSERVATION.md) leave dedicated
+white and offline restart checks pending.
 
 ## What the evidence supports
 
@@ -213,7 +212,8 @@ unexecuted checks pending; reserve `inconclusive` for an observed result.
 
 | Capability | Evidence so far | Owner confirmation / evidence IDs |
 | --- | --- | --- |
-| Three simultaneous RGB colors in one LAN write | Owner observed red, green and blue after one three-frame `ptReal` datagram on 1.01.27 | [Owner report](H60C1-RGB-OWNER-OBSERVATION.md); single-segment isolation pending |
+| Three simultaneous RGB colors in one LAN write | Owner observed red, green and blue after one three-frame `ptReal` datagram on 1.01.27 | [Bundled LAN trial](H60C1-RGB-OWNER-OBSERVATION.md) |
+| Change one RGB segment's color in Home Assistant | Selected segment changed color; the others kept their colors on the owner's lamp. Firmware not reported. | [Later owner observation](H60C1-RGB-OWNER-OBSERVATION.md#later-home-assistant-observation) |
 | Simultaneous dedicated bottom white + side RGB; emitter identity | Manufacturer lists zones; no H60C1 LAN or emitter observation | Pending, step 4 |
 | Bottom temperature independent of side | Whole-device temperature documented; no H60C1 zone packet | Pending, step 5 |
 | Bottom brightness independent of side | Whole-device brightness documented; no H60C1 zone packet | Pending, step 5 |
