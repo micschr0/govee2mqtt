@@ -17,7 +17,7 @@ concurrency:
 jobs:
   boot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 40
     env:
       LAB: supervisor-pilot
       DEVCONTAINER: ghcr.io/home-assistant/devcontainer:6-apps@sha256:e6f269912a1af89a1c1509201296f9754f96a99a1cfce99cd992ffbc7fc689ae
@@ -115,3 +115,4 @@ jobs:
           ha_check '.state == "started" and .version == "7.1.3"' apps info core_mosquitto
           echo 'Mosquitto 7.1.3 started and its local TCP listener is reachable.'
           bash .github/ci/check-palette-options.sh "$LAB"
+          bash .github/ci/check-local-govee-upgrade.sh "$LAB"

@@ -6,16 +6,7 @@ slug=local_h60c1_palette_form_probe
 fixture=.github/ci/h60c1_palette_form_probe
 options_endpoint="addons/$slug/options"
 
-api() {
-  # Expand the disposable Supervisor token only inside its CLI container.
-  # shellcheck disable=SC2016
-  timeout 12 docker exec -i "$lab" docker exec -i hassio_cli sh -eu -c '
-    endpoint=$1
-    shift
-    curl --silent --show-error --header "Authorization: Bearer $SUPERVISOR_TOKEN" \
-      --header "Content-Type: application/json" "http://supervisor/$endpoint" "$@"
-  ' sh "$@"
-}
+source .github/ci/supervisor-api.sh
 
 read_palettes() {
   api "addons/$slug/info" |
