@@ -4,7 +4,7 @@
     "amd64": "linux/amd64"
   },
   "baseline": "9b10da79bc1f184a181b3d008f68d6996d9a807a",
-  "content_id": "8c1951eaff3ee2210c90f81efb0d2641f711c1f05a931347a579ba94eaf17e77",
+  "content_id": "4493c5c62be6937a088635df28be6e347ebf3c4ff5a17409e183a78c2876198d",
   "input_sha256": {
     "CHANGELOG.md": "8584bd85c857977cdaf9267f03b1772c9de246652acc938c481719e243f204a2",
     "DOCS.md": "d40e71ed103ed38e913a0bf44a7ad9d7f494f77d672ac5e262e3e3bd05011fdb",
@@ -25,7 +25,7 @@
     "local-source/assets/index.html": "6815df0d64e21748e30abf67917af40b74957dd2e0fd0fb5fc471f318a94adb6",
     "local-source/assets/popper.min.js": "c212f4b505a86352aed62b24a8f16f999f821ecbe6456c7f3c8a04bc87968782",
     "local-source/assets/style.css": "ef7b24f858ee071c9ba6fd827d5ad731637591abee0e54dc4ab53d7c047cb543",
-    "local-source/build.rs": "6c5f42031f4b6bd6e1a255f7df24941681453c8df160208fb0dea9fe2e691938",
+    "local-source/build.rs": "d2efa729b50cf941db70271436be16fcf071ee2d29058f57eda4cab30014c6e1",
     "local-source/src/__k9_snapshots__/http_api/http_api_test_get_device_scenes.snap": "415f3ada7a1f57e726984bed8eaa4123c06f451b046568c0d32860ab7314cfc5",
     "local-source/src/__k9_snapshots__/http_api/http_api_test_get_device_state.snap": "14808e1204fa1449f8df252d1fc0cc4c5ccba132a65653a3ac1af52d08678550",
     "local-source/src/__k9_snapshots__/http_api/http_api_test_list_devices.snap": "0f060f7bca6000314ff2c51e5245eddba31a58cc9bbff5db733ca736493e7cee",
