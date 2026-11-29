@@ -30,7 +30,10 @@ archive_package() {
 }
 
 save_options() {
-  api "addons/$1/options" --data-binary @- | jq -e '.result == "ok"' >/dev/null
+  if ! api "addons/$1/options" --data-binary @- | jq -e '.result == "ok"' >/dev/null; then
+    printf 'Supervisor rejected the options for %s.\n' "$1" >&2
+    return 1
+  fi
 }
 
 assert_app() {
@@ -67,7 +70,11 @@ archive_package "$before_sha" "$scratch/before-package" "$before_version"
 archive_package "$after_sha" "$scratch/after-package" "$after_version"
 
 echo 'Configuring synthetic credentials on the disposable broker.'
-jq -c '{options:{logins:[{username:.mqtt_username,password:.mqtt_password}]}}' "$fixtures/options.json" |
+api addons/core_mosquitto/info |
+  jq -ce --slurpfile fixture "$fixtures/options.json" '
+    select(.result == "ok") | .data.options | objects
+    | {options: (. + {logins:[{username:$fixture[0].mqtt_username,password:$fixture[0].mqtt_password}]})}
+  ' |
   save_options core_mosquitto
 timeout 60 docker exec "$lab" ha apps restart core_mosquitto --no-progress
 
