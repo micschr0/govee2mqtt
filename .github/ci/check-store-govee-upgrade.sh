@@ -110,8 +110,8 @@ api addons/core_mosquitto/info |
 timeout 60 docker exec "$lab" ha apps restart core_mosquitto --no-progress
 
 echo 'Configuring MQTT in actual Core and starting the loopback lamp fixture.'
-docker cp .github/ci/store-core-probe.py "$lab:/tmp/qa_core_probe.py"
-docker exec "$lab" docker cp /tmp/qa_core_probe.py homeassistant:/config/qa_core_probe.py
+docker exec -i "$lab" docker exec -i homeassistant sh -c 'cat > /config/qa_core_probe.py' \
+  < .github/ci/store-core-probe.py
 refresh_token=$(timeout 90 docker exec -i "$lab" docker exec -i homeassistant \
   python3 /config/qa_core_probe.py setup "$core_port" < "$fixtures/options.json")
 test -n "$refresh_token"

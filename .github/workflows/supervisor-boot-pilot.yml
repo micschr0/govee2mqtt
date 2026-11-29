@@ -34,6 +34,7 @@ jobs:
             status=$?
             if docker container inspect "$LAB" >/dev/null 2>&1; then
               if (( status != 0 )); then
+                timeout 8 docker exec "$LAB" tail -n 30 /tmp/qa-supervisor-boot.log || true
                 timeout 12 docker exec "$LAB" systemctl show docker.service dbus.service \
                   -p Id -p ActiveState -p Result -p ExecMainStatus || true
                 timeout 12 docker exec "$LAB" docker ps -a \
@@ -105,8 +106,9 @@ jobs:
           assert startup.count(anchor) == 1
           path.write_text(startup.replace(anchor, anchor + rewrite))
           PY
-          docker cp "$RUNNER_TEMP/qa_supervisor_run" "$LAB:/tmp/qa_supervisor_run"
-          docker exec --detach "$LAB" bash /tmp/qa_supervisor_run
+          docker exec -i "$LAB" tee /tmp/qa_supervisor_run <"$RUNNER_TEMP/qa_supervisor_run" >/dev/null
+          docker exec "$LAB" bash -n /tmp/qa_supervisor_run
+          docker exec --detach "$LAB" bash -c 'bash /tmp/qa_supervisor_run >/tmp/qa-supervisor-boot.log 2>&1'
 
           echo 'Waiting for Supervisor and Home Assistant Core.'
           retry 65 ha_check '.version == "2026.11.0"' supervisor info
