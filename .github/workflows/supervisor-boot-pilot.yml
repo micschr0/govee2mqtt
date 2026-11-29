@@ -88,7 +88,21 @@ jobs:
           docker exec "$LAB" docker tag "$SUPERVISOR_TAG@$SUPERVISOR_DIGEST" "$SUPERVISOR_TAG"
           docker exec "$LAB" bash -ec \
             'source /etc/supervisor_scripts/common; test "$SUPERVISOR_VERSION" = 2026.11.0'
-          docker exec --detach "$LAB" supervisor_run
+          # Only the disposable Supervisor process sees this private Git rewrite.
+          docker exec -i "$LAB" python3 - <<'PY'
+          from pathlib import Path
+
+          startup = Path("/usr/bin/supervisor_run").read_text()
+          anchor = '        -e SUPERVISOR_NAME=hassio_supervisor \\' + '\n'
+          rewrite = (
+              '        -e GIT_CONFIG_COUNT=1 \\\n'
+              '        -e GIT_CONFIG_KEY_0=url.file:///data/qa-store.git.insteadOf \\\n'
+              '        -e GIT_CONFIG_VALUE_0=https://github.com/micschr0/govee2mqtt \\\n'
+          )
+          assert startup.count(anchor) == 1
+          Path("/tmp/qa_supervisor_run").write_text(startup.replace(anchor, anchor + rewrite))
+          PY
+          docker exec --detach "$LAB" bash /tmp/qa_supervisor_run
 
           echo 'Waiting for Supervisor and Home Assistant Core.'
           retry 65 ha_check '.version == "2026.11.0"' supervisor info

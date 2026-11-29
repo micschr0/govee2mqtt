@@ -13,7 +13,7 @@ after_sha=791f4df9cd8af6e998be9f193fcb59d67c57efa0
 before_version=2026.11.25
 after_version=2026.11.26
 store_url=https://github.com/micschr0/govee2mqtt
-mirror=/data/qa-store.git
+mirror=/mnt/supervisor/qa-store.git
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -73,7 +73,7 @@ capture() {
 }
 
 set_mirror_head() {
-  docker exec "$lab" docker exec hassio_supervisor git --git-dir="$mirror" \
+  docker exec "$lab" git --git-dir="$mirror" \
     update-ref refs/heads/main "$1"
   actual=$(timeout 15 docker exec "$lab" docker exec hassio_supervisor \
     git ls-remote "$store_url" refs/heads/main)
@@ -91,8 +91,6 @@ git --git-dir="$scratch/qa-store.git" update-ref refs/heads/candidate "$after_sh
 archive_package "$before_sha" "$scratch/before-package" "$before_version"
 archive_package "$after_sha" "$scratch/after-package" "$after_version"
 docker cp "$scratch/qa-store.git" "$lab:/mnt/supervisor/"
-docker exec "$lab" docker exec hassio_supervisor git config --system \
-  "url.file://$mirror.insteadOf" "$store_url"
 set_mirror_head "$before_sha"
 timeout 60 docker exec "$lab" ha store repositories add "$store_url" --no-progress
 api store |
