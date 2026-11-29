@@ -92,6 +92,10 @@ docker exec -i "$lab" docker exec -i "$app" sh -ec 'cat > /app/config/persistenc
   < "$fixtures/addon_config/persistence-marker.txt"
 capture "$scratch/before"
 
+echo 'Creating a full baseline backup in the disposable lab.'
+backup_slug=$(timeout 180 docker exec "$lab" ha backups new --name govee-qa-baseline \
+  --raw-json --no-progress | jq -er 'select(.result == "ok") | .data.slug | strings')
+
 echo 'Updating the installed app without uninstalling or changing its ID.'
 docker exec "$lab" mv "$local_apps/$package" /mnt/supervisor/verification-baseline
 docker cp "$scratch/after-package/$package" "$lab:$local_apps/"
@@ -105,3 +109,22 @@ wait_for_mqtt
 capture "$scratch/after"
 python3 scripts/verify-addon-fixtures.py "$scratch/after" --baseline "$scratch/before"
 echo 'PASS: same local app ID, real update, options and both mounts, MQTT reconnect.'
+
+echo 'Changing both markers to prove the backup restores their original bytes.'
+docker exec "$lab" docker exec "$app" sh -ec '
+  printf "%s\n" post-update > /data/persistence-marker.txt
+  printf "%s\n" post-update > /app/config/persistence-marker.txt
+'
+docker exec "$lab" mv "$local_apps/$package" /mnt/supervisor/verification-candidate
+docker exec "$lab" mv /mnt/supervisor/verification-baseline "$local_apps/$package"
+timeout 60 docker exec "$lab" ha store reload
+echo 'Restoring the full baseline backup in the disposable lab.'
+timeout 240 docker exec "$lab" ha backups restore "$backup_slug" --no-progress
+if ! assert_app "$before_version"; then
+  timeout 90 docker exec "$lab" ha apps start "$slug" --no-progress
+fi
+assert_app "$before_version"
+wait_for_mqtt
+capture "$scratch/restored"
+python3 scripts/verify-addon-fixtures.py "$scratch/restored" --baseline "$scratch/before"
+echo 'PASS: full backup restored baseline version, typed options, both original markers and MQTT.'
