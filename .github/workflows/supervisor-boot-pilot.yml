@@ -58,6 +58,11 @@ jobs:
               jq -e "select(.result == \"ok\") | .data | $predicate"
           }
 
+          core_http_ready() {
+            timeout 8 docker exec "$LAB" curl --fail --silent \
+              "http://127.0.0.1:$1/api/onboarding" | jq -e 'type == "array"'
+          }
+
           df -h /var/lib/docker
           docker info --format 'Engine {{.ServerVersion}}, cgroup {{.CgroupVersion}}'
           timeout 180 docker pull "$DEVCONTAINER"
@@ -82,10 +87,18 @@ jobs:
           echo 'Waiting for Supervisor and Home Assistant Core.'
           retry 65 ha_check '.version == "2026.11.0"' supervisor info
           echo 'Supervisor 2026.11.0 ready.'
-          retry 70 timeout 8 docker exec "$LAB" bash -e -o pipefail -c \
-            'curl --fail --silent http://127.0.0.1:8123/api/onboarding | jq -e "type == \"array\""'
-          retry 12 ha_check '.version == "2026.11.3"' core info
-          echo 'Core 2026.11.3 ready.'
+          # Fresh supervised Core defaults to port 80, not the legacy appPort 8123.
+          core_port_query='select(.version == "2026.11.3") | .port | numbers | select(. >= 1 and . <= 65535)'
+          retry 48 ha_check "$core_port_query" core info
+          core_port=$(ha_check "$core_port_query" core info)
+          echo "Core 2026.11.3 reports port $core_port; checking its onboarding API."
+          if ! retry 55 core_http_ready "$core_port"; then
+            timeout 8 docker exec "$LAB" curl --silent --show-error --output /dev/null \
+              --write-out 'Core onboarding HTTP status: %{http_code}\n' \
+              "http://127.0.0.1:$core_port/api/onboarding" || true
+            exit 1
+          fi
+          echo 'Core onboarding API ready.'
 
           echo 'Installing the Supervisor-managed test MQTT broker.'
           retry 12 ha_check \
