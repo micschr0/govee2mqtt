@@ -42,12 +42,20 @@ jobs:
             local attempts=$1
             shift
             for ((i=0; i<attempts; i++)); do
-              if timeout 8 "$@" >/dev/null 2>&1; then
+              if "$@" >/dev/null 2>&1; then
                 return
               fi
               sleep 5
             done
             return 1
+          }
+
+          ha_check() {
+            local predicate=$1
+            shift
+            # CLI 5.6 raw JSON may exit zero on a Supervisor API error.
+            timeout 8 docker exec "$LAB" ha "$@" --raw-json |
+              jq -e "select(.result == \"ok\") | .data | $predicate"
           }
 
           df -h /var/lib/docker
@@ -63,7 +71,7 @@ jobs:
             (.Mounts | all(.Type != "bind"))' >/dev/null
 
           echo 'Waiting for the private Docker daemon and D-Bus.'
-          retry 18 docker exec "$LAB" systemctl is-active --quiet docker.service
+          retry 18 timeout 8 docker exec "$LAB" systemctl is-active --quiet docker.service
           docker exec "$LAB" systemctl is-active --quiet dbus.service
           timeout 120 docker exec "$LAB" docker pull "$SUPERVISOR_TAG@$SUPERVISOR_DIGEST"
           docker exec "$LAB" docker tag "$SUPERVISOR_TAG@$SUPERVISOR_DIGEST" "$SUPERVISOR_TAG"
@@ -72,22 +80,18 @@ jobs:
           docker exec --detach "$LAB" supervisor_run
 
           echo 'Waiting for Supervisor and Home Assistant Core.'
-          retry 65 docker exec "$LAB" ha supervisor info --raw-json
-          docker exec "$LAB" ha supervisor info --raw-json |
-            jq -er '.data.version | select(. == "2026.11.0") | "Supervisor \(.)"'
-          retry 70 docker exec "$LAB" bash -e -o pipefail -c \
+          retry 65 ha_check '.version == "2026.11.0"' supervisor info
+          echo 'Supervisor 2026.11.0 ready.'
+          retry 70 timeout 8 docker exec "$LAB" bash -e -o pipefail -c \
             'curl --fail --silent http://127.0.0.1:8123/api/onboarding | jq -e "type == \"array\""'
-          docker exec "$LAB" ha core info --raw-json |
-            jq -er '.data.version | select(. == "2026.11.3") | "Core \(.)"'
+          retry 12 ha_check '.version == "2026.11.3"' core info
+          echo 'Core 2026.11.3 ready.'
 
           echo 'Installing the Supervisor-managed test MQTT broker.'
-          retry 12 docker exec "$LAB" ha store apps --raw-json
-          docker exec "$LAB" ha store apps --raw-json |
-            jq -er '.data.addons[] | select(.slug == "core_mosquitto" and .version_latest == "7.1.3") |
-              "Mosquitto candidate \(.version_latest)"'
+          retry 12 ha_check \
+            'any(.addons[]; .slug == "core_mosquitto" and .version_latest == "7.1.3")' store apps
           timeout 160 docker exec "$LAB" ha apps install core_mosquitto --no-progress
           timeout 60 docker exec "$LAB" ha apps start core_mosquitto --no-progress
-          retry 16 docker exec "$LAB" bash -c ': </dev/tcp/127.0.0.1/1883'
-          docker exec "$LAB" ha apps info core_mosquitto --raw-json |
-            jq -er '.data | select(.state == "started" and .version == "7.1.3") |
-              "Mosquitto \(.version) started and its local TCP listener is reachable"'
+          retry 16 timeout 8 docker exec "$LAB" bash -c ': </dev/tcp/127.0.0.1/1883'
+          ha_check '.state == "started" and .version == "7.1.3"' apps info core_mosquitto
+          echo 'Mosquitto 7.1.3 started and its local TCP listener is reachable.'
