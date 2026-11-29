@@ -92,7 +92,9 @@ archive_package "$before_sha" "$scratch/before-package" "$before_version"
 archive_package "$after_sha" "$scratch/after-package" "$after_version"
 docker cp "$scratch/qa-store.git" "$lab:/mnt/supervisor/"
 set_mirror_head "$before_sha"
-timeout 60 docker exec "$lab" ha store repositories add "$store_url" --no-progress
+jq -cn --arg repository "$store_url" '{repository:$repository}' |
+  api store/repositories --data-binary @- |
+  jq -e 'if .result == "ok" then true else error(.message // "Repository registration failed") end' >/dev/null
 api store |
   jq -e --arg url "$store_url" --arg slug "$slug" --arg version "$before_version" '
     .result == "ok" and
