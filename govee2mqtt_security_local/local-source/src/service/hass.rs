@@ -1,13 +1,16 @@
 use crate::hass_mqtt::climate::mqtt_set_temperature;
-use crate::hass_mqtt::enumerator::{enumerate_all_entites, enumerate_entities_for_device};
+use crate::hass_mqtt::enumerator::{
+    enumerate_all_entites, enumerate_entities_for_device, enumerate_palette_scenes,
+};
 use crate::hass_mqtt::humidifier::{mqtt_device_set_work_mode, mqtt_humidifier_set_target};
-use crate::hass_mqtt::instance::EntityList;
+use crate::hass_mqtt::instance::{entity_config_topic, EntityList};
 use crate::hass_mqtt::number::mqtt_number_command;
 use crate::hass_mqtt::select::mqtt_set_mode_scene;
 use crate::lan_api::{DeviceColor, SegmentRgb};
 use crate::opt_env_var;
 use crate::platform_api::{from_json, DeviceType};
 use crate::service::device::Device as ServiceDevice;
+use crate::service::palette::{self, APPLY};
 use crate::service::state::StateHandle;
 use crate::temperature::TemperatureScale;
 use anyhow::Context;
@@ -15,6 +18,7 @@ use async_channel::Receiver;
 use mosquitto_rs::router::{MqttRouter, Params, Payload, State};
 use mosquitto_rs::{Client, Event, QoS};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -133,6 +137,11 @@ impl HassClient {
         // Register the configs
         log::trace!("register_with_hass: register entities");
         entities.publish_config(state, self).await?;
+        if let Some(journal) = &state.palettes.journal {
+            if let Err(err) = self.register_palette_scenes(state, journal).await {
+                log::warn!("Could not update H60C1 palette discovery: {err:#}");
+            }
+        }
 
         // Allow hass extra time to register the entities before
         // we mark them as available
@@ -155,6 +164,48 @@ impl HassClient {
 
         log::trace!("register_with_hass: done");
 
+        Ok(())
+    }
+
+    async fn register_palette_scenes(
+        &self,
+        state: &StateHandle,
+        journal: &Path,
+    ) -> anyhow::Result<()> {
+        let previous = palette::read_discovery_topics(journal).context("read discovery journal")?;
+        let prefix = state.get_hass_disco_prefix().await;
+        let configured: BTreeSet<_> = state
+            .palettes
+            .entries
+            .keys()
+            .map(|(id, key)| entity_config_topic(&prefix, "scene", &palette::scene_id(id, key)))
+            .collect();
+
+        for removed in previous.difference(&configured) {
+            // An empty retained publish clears any broker copy. Only a listening HA
+            // instance can act on the message itself.
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                self.client.publish(removed, b"", QoS::AtLeastOnce, true),
+            )
+            .await
+            .context("waiting for broker to acknowledge scene removal")??;
+        }
+
+        let scenes = enumerate_palette_scenes(state).await;
+        let mut topics: BTreeSet<_> = previous.intersection(&configured).cloned().collect();
+        topics.extend(
+            scenes
+                .iter()
+                .map(|scene| entity_config_topic(&prefix, "scene", &scene.base.unique_id)),
+        );
+        if topics != previous {
+            // Persist ownership before advertising so a restart can always clean up.
+            palette::write_discovery_topics(journal, &topics).context("write discovery journal")?;
+        }
+        for scene in scenes {
+            scene.publish(state, self).await?;
+        }
         Ok(())
     }
 
@@ -435,6 +486,23 @@ async fn mqtt_light_lan_segments_command(
     state.device_set_lan_segment_rgb(&id, &updates).await
 }
 
+#[derive(Deserialize)]
+struct IdAndPalette {
+    id: String,
+    key: String,
+}
+
+async fn mqtt_palette_command(
+    Payload(payload): Payload<String>,
+    Params(IdAndPalette { id, key }): Params<IdAndPalette>,
+    State(state): State<StateHandle>,
+) -> anyhow::Result<()> {
+    if payload == APPLY {
+        state.apply_palette(id, key).await?;
+    }
+    Ok(())
+}
+
 async fn mqtt_purge_caches(State(state): State<StateHandle>) -> anyhow::Result<()> {
     log::info!("mqtt_purge_caches");
     crate::cache::purge_cache()?;
@@ -614,6 +682,14 @@ async fn run_mqtt_loop(
             .await?;
 
         tokio::time::sleep(HASS_REGISTER_DELAY).await;
+        if state.palettes.journal.is_some() {
+            router
+                .route(
+                    "gv2mqtt/light/:id/palettes/:key/command",
+                    mqtt_palette_command,
+                )
+                .await?;
+        }
         state
             .get_hass_client()
             .await
@@ -645,11 +721,12 @@ async fn run_mqtt_loop(
         match event {
             Event::Message(msg) => {
                 if msg.retain
-                    && msg
-                        .topic
-                        .strip_prefix("gv2mqtt/light/")
-                        .and_then(|topic| topic.split('/').nth(1))
-                        == Some("segments")
+                    && matches!(
+                        msg.topic
+                            .strip_prefix("gv2mqtt/light/")
+                            .and_then(|topic| topic.split('/').nth(1)),
+                        Some("segments" | "palettes")
+                    )
                 {
                     continue;
                 }

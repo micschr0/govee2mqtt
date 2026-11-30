@@ -14,6 +14,7 @@ use crate::lan_api::H60C1_RGB_SEGMENTS;
 use crate::platform_api::{DeviceCapability, DeviceCapabilityKind, DeviceType};
 use crate::service::device::Device as ServiceDevice;
 use crate::service::hass::{availability_topic, oneclick_topic, purge_cache_topic};
+use crate::service::palette::{self, APPLY};
 use crate::service::state::StateHandle;
 use crate::version_info::govee_version;
 
@@ -64,8 +65,33 @@ async fn enumerate_scenes(state: &StateHandle, entities: &mut EntityList) {
             },
             command_topic: oneclick_topic(),
             payload_on: name.clone(),
+            default_entity_id: None,
         });
     }
+}
+
+pub async fn enumerate_palette_scenes(state: &StateHandle) -> Vec<SceneConfig> {
+    let mut scenes = Vec::new();
+    for ((id, key), palette) in &state.palettes.entries {
+        let Some(device) = state.palette_device(id).await else {
+            continue;
+        };
+        // HA entity IDs cannot contain hyphens; escape them without colliding with underscores.
+        let object_key = key.replace('_', "_u").replace('-', "_h");
+        scenes.push(SceneConfig {
+            base: EntityConfig {
+                availability_topic: availability_topic(),
+                name: Some(palette.name.clone()),
+                device: Device::for_device(&device),
+                unique_id: palette::scene_id(id, key),
+                ..EntityConfig::default()
+            },
+            command_topic: format!("gv2mqtt/light/{id}/palettes/{key}/command"),
+            payload_on: APPLY.to_owned(),
+            default_entity_id: Some(format!("scene.gv2mqtt_h60c1_palette_{id}_{object_key}")),
+        });
+    }
+    scenes
 }
 
 async fn entities_for_work_mode(

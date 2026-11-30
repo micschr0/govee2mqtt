@@ -12,6 +12,10 @@ pub trait EntityInstance: Send + Sync {
     async fn notify_state(&self, client: &HassClient) -> anyhow::Result<()>;
 }
 
+pub fn entity_config_topic(prefix: &str, integration: &str, unique_id: &str) -> String {
+    format!("{prefix}/{integration}/{unique_id}/config")
+}
+
 pub async fn publish_entity_config<T: Serialize>(
     integration: &str,
     state: &StateHandle,
@@ -22,10 +26,7 @@ pub async fn publish_entity_config<T: Serialize>(
     // TODO: remember all published topics for future GC
 
     let disco = state.get_hass_disco_prefix().await;
-    let topic = format!(
-        "{disco}/{integration}/{unique_id}/config",
-        unique_id = base.unique_id
-    );
+    let topic = entity_config_topic(&disco, integration, &base.unique_id);
 
     client.publish_obj(topic, config).await
 }

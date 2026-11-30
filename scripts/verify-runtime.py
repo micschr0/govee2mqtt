@@ -2,11 +2,12 @@
 """Run the Linux bridge against disposable MQTT, LAN and HTTPS proxy fixtures."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
+from select import select
 import socket
 import ssl
 import struct
@@ -39,7 +40,7 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def receive(stream):
+def receive(stream, *, flags=False):
     header = stream.read(1)
     check(header, "bridge closed MQTT")
     size = 0
@@ -47,50 +48,64 @@ def receive(stream):
         byte = stream.read(1)[0]
         size |= (byte & 127) << shift
         if byte < 128:
-            return header[0] >> 4, stream.read(size)
+            return (header[0] if flags else header[0] >> 4), stream.read(size)
     raise AssertionError("invalid MQTT packet length")
 
 
 def publish(conn, topic, message):
+    publish_raw(conn, topic, json.dumps(message).encode())
+
+
+def publish_raw(conn, topic, message, *, retain=False):
     topic = topic.encode()
-    payload = struct.pack(">H", len(topic)) + topic + json.dumps(message).encode()
+    payload = struct.pack(">H", len(topic)) + topic + message
     check(len(payload) < 128, "fixture MQTT packet too large")
-    conn.sendall(bytes([0x30, len(payload)]) + payload)
+    conn.sendall(bytes([0x30 | retain, len(payload)]) + payload)
 
 
-def udp(port):
+def udp(port, address=IP):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind((IP, port))
+    sock.bind((address, port))
     sock.settimeout(0.25)
     return sock
 
 
 @contextmanager
-def fixtures(proxy_mode):
-    with udp(4001) as scans, udp(4003) as commands, socket.create_server((IP, 0)) as proxy:
+def fixtures(proxy_mode, devices=((IP, ID, "H6072"),)):
+    with udp(4001) as scans, socket.create_server((IP, 0)) as proxy, ExitStack() as stack:
         stop = threading.Event()
         requests, cloud = Queue(), Queue()
-
-        def lamp():
-            scan_data = {"device": ID, "sku": "H6072", "ip": IP}
+        lamps = {}
+        for address, device, sku in devices:
+            sock = stack.enter_context(udp(4003, address))
+            scan_data = {"device": device, "sku": sku, "ip": address}
             for key in ("bleVersionHard", "bleVersionSoft", "wifiVersionHard", "wifiVersionSoft"):
                 scan_data[key] = "1"
             state = {"onOff": 1, "brightness": 27, "color": {"r": 0, "g": 0, "b": 0},
                      "colorTemInKelvin": 3000}
+            lamps[sock] = (scan_data, state)
+
+        def lamp():
             while not stop.is_set():
-                for sock in (scans, commands):
-                    try:
-                        packet, sender = sock.recvfrom(4096)
-                    except TimeoutError:
-                        continue
+                ready, _, _ = select((scans, *lamps), (), (), 0.25)
+                for sock in ready:
+                    packet, sender = sock.recvfrom(4096)
                     msg = json.loads(packet)["msg"]
                     kind = msg["cmd"]
-                    if kind == "scan" or kind == "devStatus":
-                        data = scan_data if kind == "scan" else state
-                        sock.sendto(json.dumps({"msg": {"cmd": kind, "data": data}}).encode(),
+                    if sock == scans:
+                        check(kind == "scan", "unexpected packet on the LAN scan port")
+                        for lamp_socket, (scan_data, _) in lamps.items():
+                            lamp_socket.sendto(
+                                json.dumps({"msg": {"cmd": "scan", "data": scan_data}}).encode(),
+                                (sender[0], 4002),
+                            )
+                        continue
+                    scan_data, state = lamps[sock]
+                    if kind == "devStatus":
+                        sock.sendto(json.dumps({"msg": {"cmd": kind, "data": state}}).encode(),
                                     (sender[0], 4002))
                     else:
-                        requests.put(msg)
+                        requests.put((scan_data["ip"], msg))
                         if kind == "brightness":
                             state["brightness"] = msg["data"]["value"]
                             state["onOff"] = 1
@@ -194,41 +209,60 @@ def record_publish(packet, configs):
     return topic, payload
 
 
-def exchange(conn, requests, *, brightness=42, cloud=None):
+def mqtt_connect(conn, stream):
     conn.settimeout(TIMEOUT)
+    check(receive(stream)[0] == 1, "broker fixture did not see MQTT CONNECT")
+    conn.sendall(b"\x20\x02\x00\x00")  # No existing MQTT session.
+
+
+def read_discovery(conn, stream, *, missing=(), replays=()):
+    missing = set(missing)
+    configs, removed = {}, set()
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        header, packet = receive(stream, flags=True)
+        kind = header >> 4
+        if kind == 8:
+            offset, grants = 2, bytearray()
+            subscriptions = set()
+            while offset < len(packet):
+                size = int.from_bytes(packet[offset:offset+2], "big")
+                subscriptions.add(packet[offset+2:offset+2+size])
+                grants.append(0)
+                offset += size + 3
+            missing -= subscriptions
+            conn.sendall(bytes([0x90, 2 + len(grants)]) + packet[:2] + grants)
+            if b"gv2mqtt/light/+/palettes/+/command" in subscriptions:
+                for topic in replays:
+                    publish_raw(conn, topic, b"APPLY", retain=True)
+        elif kind == 12:
+            conn.sendall(b"\xd0\x00")
+        elif kind == 3:
+            if header & 0x06:
+                pos = 2 + int.from_bytes(packet[:2], "big")
+                check(header == 0x33 and not packet[pos+2:],
+                      "scene cleanup must be an empty retained QoS 1 publish")
+                removed.add(packet[2:pos].decode())
+                conn.sendall(b"\x40\x02" + packet[pos:pos+2])
+            else:
+                check(not header & 1, "unexpected retained publication from bridge")
+                topic, payload = record_publish(packet, configs)
+                if topic == "gv2mqtt/availability" and payload == b"online":
+                    check(not missing, f"MQTT connection missing SUBSCRIBE for {sorted(missing)!r}")
+                    return configs, removed
+    raise AssertionError("bridge did not announce discovery online")
+
+
+def exchange(conn, requests, *, brightness=42, cloud=None):
     with conn.makefile("rb") as stream:
-        check(receive(stream)[0] == 1, "broker fixture did not see MQTT CONNECT")
-        conn.sendall(b"\x20\x02\x00\x00")  # No existing MQTT session.
+        mqtt_connect(conn, stream)
         if cloud is not None:
             check(b"CONNECT openapi.api.govee.com:443" in cloud.get(timeout=5),
                   "cloud fixture did not receive the expected opt-in request")
-        missing = {b"homeassistant/status", b"gv2mqtt/light/+/command"}
-        configs = {}
-        online = False
-        deadline = time.monotonic() + TIMEOUT
-        while time.monotonic() < deadline:
-            try:
-                kind, packet = receive(stream)
-            except TimeoutError:
-                break
-            if kind == 8:
-                offset, grants = 2, bytearray()
-                while offset < len(packet):
-                    size = int.from_bytes(packet[offset:offset+2], "big")
-                    missing.discard(packet[offset+2:offset+2+size])
-                    grants.append(0)
-                    offset += size + 3
-                conn.sendall(bytes([0x90, 2 + len(grants)]) + packet[:2] + grants)
-            elif kind == 12:
-                conn.sendall(b"\xd0\x00")
-            elif kind == 3:
-                topic, payload = record_publish(packet, configs)
-                if topic == "gv2mqtt/availability" and payload == b"online":
-                    online = True
-            if online and CONFIG_TOPIC in configs and not missing:
-                break
-        check(not missing, f"MQTT connection missing SUBSCRIBE for {sorted(missing)!r}")
-        check(online and CONFIG_TOPIC in configs, "bridge did not announce the fixture light online")
+        configs, removed = read_discovery(
+            conn, stream, missing=[b"homeassistant/status", b"gv2mqtt/light/+/command"],
+        )
+        check(not removed and CONFIG_TOPIC in configs, "missing ordinary light or unexpected cleanup")
         config = configs[CONFIG_TOPIC]
         check(not config["effect"], "unexpected online scenes in fixture")
         for message, command in [
@@ -241,7 +275,7 @@ def exchange(conn, requests, *, brightness=42, cloud=None):
             }),
         ]:
             publish(conn, config["command_topic"], message)
-            check(requests.get(timeout=5) == command, f"incorrect LAN encoding for {message!r}")
+            check(requests.get(timeout=5) == (IP, command), f"incorrect LAN encoding for {message!r}")
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             kind, packet = receive(stream)
@@ -329,6 +363,152 @@ def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False
                     check(not any(cache.parent.glob(f"{cache.name}*")),
                           "bridge created a cache without cloud opt-in")
             return identity
+
+
+def verify_palettes(binary):
+    other_ip = "127.0.0.2"
+    other_id = "00:00:00:00:00:00:00:AB"
+    wrong_model = "00:00:00:00:00:00:00:03"
+    ambiguous = "00:00:00:00:00:00:00:04"
+    invalid_device = "00:00:00:00:00:00:00:05"
+    devices = [
+        (IP, ID, "H60C1"), (other_ip, other_id, "H60C1"), ("127.0.0.3", wrong_model, "H6072"),
+        ("127.0.0.4", ambiguous, "H60C1"), ("127.0.0.5", ambiguous, "H60C1"),
+        ("127.0.0.6", invalid_device, "H60C1"),
+    ]
+    first = {"device": ID, "key": "evening", "name": "Evening", "segment_2": "#00ff00"}
+    second = {"device": other_id.lower(), "key": "evening", "name": "Desk",
+              "segment_1": "#ff0000", "segment_3": "#0000FF"}
+    topics = {
+        f"homeassistant/scene/gv2mqtt-h60c1-palette-{id}-evening/config":
+        f"gv2mqtt/light/{id}/palettes/evening/command"
+        for id in ("0000000000000001", "00000000000000ab")
+    }
+    replay_topics = tuple(topics.values())
+
+    def wait_for_scenes(conn, stream, expected=(), removed=(), *, replays=(), subscribe=False):
+        subscriptions = [b"gv2mqtt/light/+/palettes/+/command"] if subscribe else []
+        configs, cleanup = read_discovery(conn, stream, missing=subscriptions, replays=replays)
+        scenes = {topic: config for topic, config in configs.items()
+                  if topic.startswith("homeassistant/scene/")}
+        check(scenes.keys() == set(expected), f"unexpected palette discovery: {scenes!r}")
+        check(cleanup == set(removed), f"unexpected palette cleanup topics: {cleanup!r}")
+        return scenes
+
+    def no_commands():
+        try:
+            command = requests.get(timeout=0.6)
+        except Empty:
+            return
+        raise AssertionError(f"unexpected control datagram: {command!r}")
+
+    frames = ("MwUVAf8AAAAAAAAAAQAAAAAAANw=", "MwUVAQD/AAAAAAAAAgAAAAAAAN8=",
+              "MwUVAQAA/wAAAAAABAAAAAAAANk=")
+
+    def apply(conn, topic, destination, colors):
+        publish_raw(conn, topic, b"APPLY")
+        command = (destination, {"cmd": "ptReal", "data": {"command": list(colors)}})
+        check(requests.get(timeout=5) == command,
+              f"palette did not send the expected LAN batch to {destination}")
+        no_commands()
+
+    with fixtures(None, devices) as (requests, cloud, proxy), \
+            tempfile.TemporaryDirectory() as tmp, socket.create_server((IP, 0)) as broker:
+        options = Path(tmp) / "options.json"
+        journal = Path(tmp) / "h60c1-palette-discovery.json"
+        args = [binary, "serve", "--no-multicast", "--scan", IP]
+        env = {"GOVEE_CACHE_DIR": tmp, "HTTPS_PROXY": proxy, "NO_PROXY": IP,
+               "GOVEE_MQTT_HOST": IP, "GOVEE_MQTT_PORT": str(broker.getsockname()[1]),
+               "GOVEE_H60C1_PALETTE_OPTIONS": str(options)}
+        broker.settimeout(TIMEOUT)
+
+        @contextmanager
+        def boot(rows):
+            options.write_text(json.dumps({"h60c1_palettes": rows}))
+            with tempfile.TemporaryFile() as logs, subprocess.Popen(
+                args, cwd=tmp, env=env, stdout=logs, stderr=subprocess.STDOUT,
+            ) as process:
+                try:
+                    yield
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+                    if sys.exc_info()[0] is not None:
+                        logs.seek(0)
+                        print(logs.read().decode(errors="replace"), file=sys.stderr)
+
+        @contextmanager
+        def connection():
+            conn, _ = broker.accept()
+            with conn, conn.makefile("rb") as stream:
+                mqtt_connect(conn, stream)
+                yield conn, stream
+                conn.shutdown(socket.SHUT_RDWR)
+
+        invalid = [
+            {**first, "device": wrong_model}, {**first, "device": ambiguous},
+            {**first, "device": "00:00:00:00:00:00:00:99"},
+            {**first, "key": "duplicate"}, {**first, "key": "duplicate", "segment_2": "#bad"},
+            {**first, "device": invalid_device, "key": "invalid", "segment_2": "#xyzxyz"},
+        ]
+        with boot([first, second, *invalid]), connection() as (conn, stream):
+            original = wait_for_scenes(conn, stream, topics, subscribe=True, replays=replay_topics)
+            for topic, scene in original.items():
+                id = topics[topic].split("/")[2]
+                check(scene["unique_id"] == topic.split("/")[2]
+                      and scene["default_entity_id"] == f"scene.gv2mqtt_h60c1_palette_{id}_evening"
+                      and scene["device"]["identifiers"] == [f"gv2mqtt-{id.upper()}"]
+                      and scene["command_topic"] == topics[topic] and scene["payload_on"] == "APPLY"
+                      and not scene.get("retain", False),
+                      f"palette discovery is not linked to its device and revocable: {scene!r}")
+            check(set(json.loads(journal.read_text())) == topics.keys(), "journal missed advertised scenes")
+            check(wait_for_scenes(conn, stream, topics) == original,
+                  "LAN discovery refresh changed palette identity")
+            publish_raw(conn, "homeassistant/status", b"online")
+            check(wait_for_scenes(conn, stream, topics) == original, "HA birth changed palette discovery")
+            for id, key in [("0000000000000003", "evening"), ("0000000000000004", "evening"),
+                            ("0000000000000099", "evening"), ("0000000000000001", "duplicate"),
+                            ("0000000000000005", "invalid"), ("H60C1_0001", "evening")]:
+                publish_raw(conn, f"gv2mqtt/light/{id}/palettes/{key}/command", b"APPLY")
+            publish_raw(conn, replay_topics[0], b"APPLY\n")
+            no_commands()
+            apply(conn, replay_topics[0], IP, frames[1:2])
+            apply(conn, replay_topics[1], other_ip, (frames[0], frames[2]))
+
+        renamed = {**first, "name": "Quiet evening", "segment_1": "#FF0000", "segment_3": "#0000ff"}
+        with boot([second, renamed]), connection() as (conn, stream):
+            scenes = wait_for_scenes(conn, stream, topics, subscribe=True)
+            first_topic = next(iter(topics))
+            check(scenes == {**original, first_topic: {**original[first_topic], "name": "Quiet evening"}},
+                  "renaming/reordering changed more than the scene name")
+            no_commands()
+            apply(conn, replay_topics[0], IP, frames)
+
+        with boot([]):
+            with connection() as (conn, stream):
+                wait_for_scenes(conn, stream, removed=topics, subscribe=True, replays=replay_topics)
+                for topic in replay_topics:
+                    publish_raw(conn, topic, b"APPLY")
+                no_commands()
+                check(json.loads(journal.read_text()) == [], "acknowledged cleanup was not persisted")
+            with connection() as (conn, stream):
+                wait_for_scenes(conn, stream, subscribe=True, replays=replay_topics)
+                for topic in replay_topics:
+                    publish_raw(conn, topic, b"APPLY")
+                no_commands()
+        with boot([first]), connection() as (conn, stream):
+            restored = wait_for_scenes(conn, stream, [first_topic], subscribe=True, replays=replay_topics)
+            check(restored == {first_topic: original[first_topic]}, "restore changed scene identity")
+            no_commands()
+            apply(conn, replay_topics[0], IP, frames[1:2])
+        check(cloud.empty(), "palette caused a cloud request")
+    print("PASS: H60C1 palette save, stable rename/reorder, exact LAN batches, invalid and retained "
+          "commands silent, scoped cleanup across restart/reconnect, and explicit restore")
 
 
 def verify_mqtt_tls(binary):
@@ -447,6 +627,7 @@ def main():
     print("PASS: LAN commands/readback, MQTT TCP reconnect with fresh subscriptions, "
           "five stable discovery configs across three bridge restarts, HTTP opt-in and port conflict, "
           "cloud 503, disconnect and unanswered CONNECT, corrupt cache preserved, MQTT TLS without fallback")
+    verify_palettes(binary)
 
 
 if __name__ == "__main__":

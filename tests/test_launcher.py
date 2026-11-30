@@ -71,6 +71,7 @@ class LauncherTest(unittest.TestCase):
             "GOVEE_LAN_NO_MULTICAST": "true", "GOVEE_TEMPERATURE_SCALE": "F",
             "GOVEE_LAN_BROADCAST_ALL": "false", "GOVEE_LAN_BROADCAST_GLOBAL": "true",
             "GOVEE_LAN_SCAN": "192.0.2.10",
+            "GOVEE_H60C1_PALETTE_OPTIONS": "/data/options.json",
         })
         self.assertEqual(env["RUST_LOG"], "govee=trace")
         for value in ["mqtt-secret", "private-email", "line-one", "line-two", "private-key"]:

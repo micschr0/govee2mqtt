@@ -20,6 +20,7 @@ pub struct Device {
     /// or explicit probing by IP address
     pub lan_device: Option<LanDevice>,
     pub last_lan_device_update: Option<DateTime<Utc>>,
+    pub lan_identity_conflict: bool,
 
     pub lan_device_status: Option<LanDeviceStatus>,
     pub last_lan_device_status_update: Option<DateTime<Utc>>,
@@ -180,6 +181,12 @@ impl Device {
             .filter(|device| device.supports_segment_rgb())
     }
 
+    pub fn has_recent_lan_discovery(&self) -> bool {
+        // Discovery probes at most a minute apart. Do not send to an old lease.
+        self.last_lan_device_update
+            .is_some_and(|last| Utc::now() - last < chrono::Duration::minutes(2))
+    }
+
     pub fn set_last_polled(&mut self) {
         self.last_polled.replace(Utc::now());
     }
@@ -199,6 +206,13 @@ impl Device {
 
     /// Update the LAN device information
     pub fn set_lan_device(&mut self, device: LanDevice) {
+        if self
+            .lan_device
+            .as_ref()
+            .is_some_and(|previous| previous.ip != device.ip || previous.sku != device.sku)
+        {
+            self.lan_identity_conflict = true;
+        }
         self.lan_device.replace(device);
         self.last_lan_device_update.replace(Utc::now());
     }

@@ -47,7 +47,7 @@ depends = ["build"]
 run = [
   "timeout 30s python3 -m unittest discover -s tests -p test_launcher.py -v",
   'cd "{{ vars.source_dir }}" && "${CARGO-cargo}" test --locked platform_inventory_recovers_without_replacing_local_identity',
-  'cd "{{ vars.source_dir }}" && timeout --kill-after=5s 6m python3 -u ../../scripts/verify-runtime.py "${CARGO_TARGET_DIR:-target}/debug/govee"',
+  'cd "{{ vars.source_dir }}" && timeout --kill-after=5s 450s python3 -u ../../scripts/verify-runtime.py "${CARGO_TARGET_DIR:-target}/debug/govee"',
 ]
 
 [tasks.docker]

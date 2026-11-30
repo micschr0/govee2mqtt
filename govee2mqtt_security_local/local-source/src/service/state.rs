@@ -5,6 +5,7 @@ use crate::service::coordinator::Coordinator;
 use crate::service::device::Device;
 use crate::service::hass::{topic_safe_id, HassClient};
 use crate::service::iot::IotClient;
+use crate::service::palette::{self, Palettes};
 use crate::temperature::{TemperatureScale, TemperatureValue};
 use crate::undoc_api::GoveeUndocumentedApi;
 use anyhow::Context;
@@ -26,6 +27,7 @@ pub struct State {
     hass_client: Mutex<Option<HassClient>>,
     hass_discovery_prefix: Mutex<String>,
     temperature_scale: Mutex<TemperatureScale>,
+    pub palettes: Palettes,
     pub discovery_changed: Notify,
     pub one_click_names: Mutex<Vec<String>>,
 }
@@ -143,6 +145,59 @@ impl State {
             .context("LAN RGB segment control requires an IPv4 H60C1 discovered on LAN")?
             .send_segment_rgb(updates)
             .await
+    }
+
+    fn exact_palette_device<'a>(
+        devices: &'a HashMap<String, Device>,
+        id: &str,
+    ) -> Option<&'a Device> {
+        let mut matches = devices.values().filter(|device| {
+            device
+                .lan_device
+                .as_ref()
+                .is_some_and(|lan| palette::device_id(&lan.device).as_deref() == Some(id))
+        });
+        let device = matches.next()?;
+        let lan = device.lan_rgb_segment_device()?;
+        if matches.next().is_some()
+            || !device.has_recent_lan_discovery()
+            || device.lan_identity_conflict
+        {
+            return None;
+        }
+        let shared_ip = devices
+            .values()
+            .any(|other| other.id != device.id && other.ip_addr() == Some(lan.ip));
+        (!shared_ip).then_some(device)
+    }
+
+    pub async fn palette_device(&self, id: &str) -> Option<Device> {
+        let devices = self.devices_by_id.lock().await;
+        Self::exact_palette_device(&devices, id).cloned()
+    }
+
+    pub async fn apply_palette(&self, id: String, key: String) -> anyhow::Result<()> {
+        let Some(palette) = self.palettes.entries.get(&(id.clone(), key)) else {
+            return Ok(());
+        };
+        let Some(device) = self.palette_device(&id).await else {
+            log::debug!("H60C1 palette {id}: no unique, current IPv4 LAN target");
+            return Ok(());
+        };
+        let _permit = self
+            .semaphore_for_device(&device)
+            .await
+            .acquire_owned()
+            .await?;
+        let devices = self.devices_by_id.lock().await;
+        let Some(lan) = Self::exact_palette_device(&devices, &id)
+            .filter(|current| current.id == device.id && current.ip_addr() == device.ip_addr())
+            .and_then(Device::lan_rgb_segment_device)
+        else {
+            return Ok(());
+        };
+        // Keep the LAN identity unchanged through this single batch send.
+        lan.send_segment_rgb(&palette.updates).await
     }
 
     /// Resolve a device using its name, computed name, id or label,
@@ -754,6 +809,32 @@ pub fn sort_and_dedup_scenes(mut scenes: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn palette_target_requires_recent_ipv4_lan_discovery() {
+        let state = State::new();
+        let sku = "H60C1";
+        let id = "00:00:00:00:00:00:00:AB";
+        let canonical = "00000000000000ab";
+        let mut lan: LanDevice = serde_json::from_value(serde_json::json!({
+            "device": id, "sku": sku, "ip": "192.0.2.10",
+            "bleVersionHard": "", "bleVersionSoft": "", "wifiVersionHard": "", "wifiVersionSoft": ""
+        }))
+        .unwrap();
+        drop(state.device_mut(sku, id).await);
+        assert!(state.palette_device(canonical).await.is_none());
+        state.device_mut(sku, id).await.set_lan_device(lan.clone());
+        assert!(state.palette_device(canonical).await.is_some());
+
+        state.device_mut(sku, id).await.last_lan_device_update =
+            Some(chrono::Utc::now() - chrono::Duration::minutes(3));
+        assert!(state.palette_device(canonical).await.is_none());
+
+        let state = State::new();
+        lan.ip = "2001:db8::1".parse().unwrap();
+        state.device_mut(sku, id).await.set_lan_device(lan);
+        assert!(state.palette_device(canonical).await.is_none());
+    }
 
     #[tokio::test]
     async fn waiting_for_control_refreshes_device_by_id_after_ip_change() {

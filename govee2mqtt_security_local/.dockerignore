@@ -75,6 +75,7 @@
 !local-source/src/service/http.rs
 !local-source/src/service/iot.rs
 !local-source/src/service/mod.rs
+!local-source/src/service/palette.rs
 !local-source/src/service/quirks.rs
 !local-source/src/service/state.rs
 !local-source/src/temperature.rs

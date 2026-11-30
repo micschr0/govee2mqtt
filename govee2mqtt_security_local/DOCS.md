@@ -27,6 +27,25 @@ can be disabled in Supervisor. A previously saved startup setting takes preceden
 check the switch after updating. The launcher waits briefly for the
 Supervisor-provided MQTT broker; an explicit `mqtt_host` uses that configuration.
 
+## Optional H60C1 color palettes
+
+1. Enable LAN Control on the H60C1. In the add-on log, look under **Devices
+   discovered on LAN** and copy the complete colon-separated ID shown next
+   to `H60C1`, for example `00:00:00:00:00:00:00:01`.
+2. In the add-on's **Configuration** tab, add an item under **H60C1 color
+   palettes**. Enter the ID, a stable key such as `evening`, and the scene
+   name. Enter at least one `#RRGGBB` color in the segment fields. Leave any
+   other segment blank to keep it unchanged.
+3. Save and restart the add-on. Find the new scene on the lamp's Home Assistant
+   MQTT device page. Activate it to apply the selected colors over LAN. Black
+   is an RGB color, not an off command. The bridge sends no main-light power
+   or segment brightness command and cannot confirm the physical colors.
+
+Keep the device ID and key when editing colors or renaming the scene. To remove
+a palette, remove its row, save and restart. Remove it while Home Assistant's
+MQTT integration is online so it can process the removal. If the scene remains
+listed, it cannot apply the old colors. See [cleanup and rollback](../docs/CONFIG.md#remove-a-palette).
+
 - [Configuration](../docs/CONFIG.md)
 - [Development](../docs/DEVELOPMENT.md)
 - [Source comparison and rationale](../docs/SOURCE-LAYOUT.md)

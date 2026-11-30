@@ -25,6 +25,7 @@ map:
 
 options:
   temperature_scale: "C"
+  h60c1_palettes: []
 
 schema:
   http_bind: "str?"
@@ -42,3 +43,10 @@ schema:
   broadcast_all: "bool?"
   global_broadcast: "bool?"
   scan: "str?"
+  h60c1_palettes:
+    - device: 'match(^(?:[0-9A-Fa-f]{2}:){7}[0-9A-Fa-f]{2}$)'
+      key: 'match(^[a-z0-9][a-z0-9_-]{0,31}$)'
+      name: "str"
+      segment_1: 'match(^#[0-9A-Fa-f]{6}$)?'
+      segment_2: 'match(^#[0-9A-Fa-f]{6}$)?'
+      segment_3: 'match(^#[0-9A-Fa-f]{6}$)?'

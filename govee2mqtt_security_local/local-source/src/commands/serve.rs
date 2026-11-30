@@ -268,7 +268,11 @@ impl ServeCommand {
         if let Some(warning) = http_bind.as_ref().and_then(Self::http_bind_warning) {
             log::warn!("{warning}");
         }
-        let state = Arc::new(crate::service::state::State::new());
+        let mut state = crate::service::state::State::new();
+        state.palettes = crate::service::palette::Palettes::from_addon_options(
+            std::env::var_os("GOVEE_H60C1_PALETTE_OPTIONS").map(Into::into),
+        );
+        let state = Arc::new(state);
 
         let options = args.lan_disco_args.to_disco_options()?;
         if !options.is_empty() {
@@ -284,7 +288,10 @@ impl ServeCommand {
                     {
                         let mut device =
                             state.device_mut(&lan_device.sku, &lan_device.device).await;
-                        if device.lan_device.is_none() {
+                        let palette_target_returned = !state.palettes.entries.is_empty()
+                            && lan_device.supports_segment_rgb()
+                            && !device.has_recent_lan_discovery();
+                        if device.lan_device.is_none() || palette_target_returned {
                             state.discovery_changed.notify_one();
                         }
                         device.set_lan_device(lan_device.clone());

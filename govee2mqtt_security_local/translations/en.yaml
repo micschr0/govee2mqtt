@@ -1,5 +1,27 @@
 ---
 configuration:
+  h60c1_palettes:
+    name: H60C1 color palettes
+    description: Set at least one segment color per palette. Save and restart the add-on to apply changes.
+    fields:
+      device:
+        name: Govee device ID
+        description: Copy the complete ID of your H60C1 from the add-on log.
+      key:
+        name: Palette key
+        description: Keep this key unchanged when renaming a palette. Use 1–32 lowercase letters, digits, hyphens or underscores. Start with a letter or digit.
+      name:
+        name: Scene name
+        description: This is the name shown in Home Assistant.
+      segment_1:
+        name: Segment 1 color
+        description: Enter a hex color such as "#D04020", or leave blank to keep this segment unchanged.
+      segment_2:
+        name: Segment 2 color
+        description: Enter a hex color such as "#208040", or leave blank to keep this segment unchanged.
+      segment_3:
+        name: Segment 3 color
+        description: Enter a hex color such as "#204080", or leave blank to keep this segment unchanged.
   temperature_scale:
     name: Temperature Scale
     description: >-
@@ -89,7 +111,6 @@ configuration:
       global broadcast address 255.255.255.255. To be honest, if
       multicast-UDP doesn't work, this isn't likely to work any
       better.
-
 
 
 

@@ -68,6 +68,51 @@ exposed device functions are available. Network details: [LAN](LAN.md).
 |`--global-broadcast`|`GOVEE_LAN_BROADCAST_GLOBAL=true`|`global_broadcast`|Send discovery to `255.255.255.255`|
 |`--scan`|`GOVEE_LAN_SCAN=10.0.0.1,10.0.0.2`|`scan`|Probe comma-separated device IPs or network broadcast addresses; use fixed DHCP assignments|
 
+### Optional H60C1 palettes in the add-on
+
+The add-on option `h60c1_palettes` defaults to an empty list. Use the
+[Configuration tab](../govee2mqtt_security_local/DOCS.md#optional-h60c1-color-palettes)
+to add an entry. Each entry has a complete eight-byte colon-separated Govee LAN
+`device` ID, a `key` of 1–32 lowercase ASCII letters, digits, underscores or
+hyphens (starting with a letter or digit), a scene `name`, and one to three
+optional `segment_1`, `segment_2`, `segment_3` RGB hex colors. Use the logical
+segment numbers in [the LAN guide](LAN.md#h60c1-rgb-segments). Invalid rows and
+all rows with a duplicate device/key pair are inactive; see the add-on log.
+Restart the add-on after changes. Standalone installs do not read Supervisor
+options.
+
+The ID and key identify the scene; changing the name, colors or list order does
+not change its identity. The scene sends only a non-retained `APPLY` command
+to the bridge. The bridge applies the palette loaded at startup and requires a
+unique IPv4 H60C1 LAN match seen within the last two minutes. Use a fixed DHCP
+assignment. If an ID was seen at conflicting addresses or different devices used
+the same address, resolve the conflict and restart the add-on. An ignored
+activation is not retried when a lamp appears. The bridge ignores broker
+replays marked retained. There is no cloud fallback, power command or
+device-confirmed segment state. The key does not replace broker permissions.
+
+#### Remove a palette
+
+Delete its row, save and restart the add-on with the HA MQTT integration
+running. The bridge sends an empty MQTT discovery message for the former
+scene. Home Assistant can remove a scene it has already discovered if it
+receives that message. If HA was offline, an old registry entry may remain;
+the bridge will not reannounce the old scene to delete it, and activating the
+removed pair has no effect after the restart. Adding the same device/key pair
+again deliberately restores its identity and activates only the new colors on
+the next explicit scene activation.
+
+If a removed scene remains, reload the MQTT integration or restart Home
+Assistant, then as an administrator open **Settings → Devices & services →
+Entities**. Include
+unavailable and disabled entries, find the old scene by its name and lamp,
+open its entity settings and choose **Delete** once it is no longer provided.
+If Delete is unavailable, disable that scene and remove its uses from
+automations or dashboards. Do not remove the whole MQTT device or edit
+Home Assistant's registry files. Before downgrading, clear the palette list
+and restart the current add-on with HA online; verify removal, then follow
+[the rollback instructions](RELEASE.md#rollback).
+
 ## MQTT Configuration
 
 Use the same broker as the Home Assistant MQTT integration.

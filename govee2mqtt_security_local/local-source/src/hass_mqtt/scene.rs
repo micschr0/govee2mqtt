@@ -12,6 +12,8 @@ pub struct SceneConfig {
 
     pub command_topic: String,
     pub payload_on: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_entity_id: Option<String>,
 }
 
 impl SceneConfig {

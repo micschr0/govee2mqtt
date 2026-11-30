@@ -4,6 +4,7 @@
 export RUST_BACKTRACE=full
 export RUST_LOG_STYLE=always
 export XDG_CACHE_HOME=/data
+export GOVEE_H60C1_PALETTE_OPTIONS=/data/options.json
 
 wait_for_mqtt() {
   local max_attempts=30

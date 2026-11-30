@@ -57,7 +57,25 @@ and record versions, architecture, dated results and redacted evidence separatel
    entire test host, and verify automatic start and MQTT reconnection without
    manual intervention. If testing disabled startup, restore the saved setting
    afterwards. Record each result against the candidate.
-4. While the candidate is installed, perform the device tests below. Then stop
+4. If the candidate adds H60C1 palettes, use the published `2026.11.26` baseline
+   (`791f4df9cd8af6e998be9f193fcb59d67c57efa0`) and a distinct candidate version.
+   Keep both in the disposable store mirror. Use two synthetic H60C1 targets and
+   capture the MQTT discovery and LAN control datagrams:
+   - In the candidate's form and options API, check empty defaults, valid save,
+     invalid hex rejection, rename, optional color removal, restart and reset.
+     Check that the stable scene ID and device assignment survive the rename.
+   - Activate a palette as a non-admin with scene control permission. Check
+     that Home Assistant publishes non-retained `APPLY`, the target receives a
+     single RGB batch, and neither the other target nor the main light is switched.
+   - Check startup with HA and the bridge starting in both orders, broker
+     reconnect, and a disabled HA scene. Check removal with HA online and offline.
+     After each removal, stale and retained commands must cause zero control
+     datagrams, even if a registry entry survives. Verify manual deletion or
+     disablement from the entity settings on a registry-only cold start.
+   - Restore the same pair and verify the same identity and current colors on
+     explicit activation only. Then clear the list, restart with MQTT online,
+     and check removal before continuing with rollback.
+5. While the candidate is installed, perform any separately authorized device tests below. Then stop
    the test bridge, restore the mirror to the baseline and restore the full
    baseline snapshot. Confirm the original app ID/version, options, both
    marker files, MQTT/entity identity and the original boot setting. Leave the
