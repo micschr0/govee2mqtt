@@ -1,0 +1,46 @@
+name: Supervisor HAOS reboot platform probe
+
+on:
+  push:
+    branches: ['stable/qa-h60c1-supervisor/kvm-*']
+
+permissions:
+  contents: read
+
+jobs:
+  haos-reboot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check KVM access for this runner
+        shell: bash
+        run: |
+          test "$GITHUB_REF_NAME" = "stable/qa-h60c1-supervisor/kvm-$GITHUB_SHA"
+          test -c /dev/kvm || { echo 'No /dev/kvm on this runner'; exit 1; }
+          sudo -n python3 - <<'PY'
+          import fcntl
+          import os
+
+          with open("/dev/kvm", "rb+") as device:
+              version = fcntl.ioctl(device, 0xAE00)  # KVM_GET_API_VERSION
+              if version != 12:
+                  raise RuntimeError(f"Unexpected KVM API version: {version}")
+              os.close(fcntl.ioctl(device, 0xAE01, 0))  # KVM_CREATE_VM
+          print("PASS: /dev/kvm opened and KVM_CREATE_VM succeeded.")
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify that the supported HAOS guest reboots with persistent data
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'Supervisor harness SHA: %s\n' "$GITHUB_SHA"
+          sudo -n apt-get -o APT::Update::Error-Mode=any update
+          sudo -n apt-get install -y --no-install-recommends \
+            qemu-system-x86=1:8.2.2+ds-0ubuntu1.18 ovmf=2024.02-2ubuntu0.10
+          archive="$RUNNER_TEMP/haos_ova-18.4.qcow2.xz"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            -o "$archive" \
+            https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz
+          bash .github/ci/run-haos-vm-probe.sh "$archive" kvm

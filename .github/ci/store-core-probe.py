@@ -20,6 +20,9 @@ FLOW = "/api/config/config_entries/flow"
 
 
 class Lamp(asyncio.DatagramProtocol):
+    def __init__(self, brightness):
+        self.brightness = brightness
+
     def connection_made(self, transport):
         self.transport = transport
 
@@ -31,7 +34,7 @@ class Lamp(asyncio.DatagramProtocol):
                 ("bleVersionHard", "bleVersionSoft", "wifiVersionHard", "wifiVersionSoft"), "1"
             ))
         elif message == "devStatus":
-            data = dict(onOff=1, brightness=27, color={"r": 0, "g": 0, "b": 0},
+            data = dict(onOff=1, brightness=self.brightness, color={"r": 0, "g": 0, "b": 0},
                         colorTemInKelvin=3000)
         else:
             return
@@ -39,10 +42,11 @@ class Lamp(asyncio.DatagramProtocol):
         self.transport.sendto(json.dumps(response).encode(), (sender[0], 4002))
 
 
-async def run_lamp():
+async def run_lamp(brightness):
     loop = asyncio.get_running_loop()
     for port in (4001, 4003):
-        await loop.create_datagram_endpoint(Lamp, local_addr=("127.0.0.1", port))
+        await loop.create_datagram_endpoint(lambda: Lamp(brightness),
+                                            local_addr=("127.0.0.1", port))
     await asyncio.Event().wait()
 
 
@@ -77,7 +81,7 @@ async def setup_mqtt(session, client, fixture):
     print(auth["refresh_token"])
 
 
-async def entities(session, client, refresh_token):
+async def entities(session, client, refresh_token, brightness=None):
     auth = await request(session, "/auth/token", data={
         "grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client,
     })
@@ -92,7 +96,8 @@ async def entities(session, client, refresh_token):
             assert result["id"] == number and result["success"], kind
             return result["result"]
 
-        for attempt in range(1, 21):
+        attempts = 30 if brightness is not None else 20
+        for attempt in range(1, attempts + 1):
             rows = await call("config/entity_registry/list", attempt * 100)
             current = []
             for index, row in enumerate(rows, start=1):
@@ -106,6 +111,7 @@ async def entities(session, client, refresh_token):
             main = [entity for uid, entity in current if uid == ENTITY_UID]
             if {uid for uid, _ in current} >= DISCOVERY_IDS and any(
                 state["entity_id"] in main and state["state"] not in {"unknown", "unavailable"}
+                and (brightness is None or state["attributes"].get("brightness") == brightness)
                 for state in states
             ):
                 print(json.dumps(sorted(current)))
@@ -117,7 +123,7 @@ async def entities(session, client, refresh_token):
 async def main():
     mode, *args = sys.argv[1:]
     if mode == "lamp":
-        await run_lamp()
+        await run_lamp(int(args[0]) if args else 27)
         return
     client = f"http://127.0.0.1:{int(args[0])}"
     data = json.load(sys.stdin)
@@ -125,7 +131,7 @@ async def main():
         if mode == "setup":
             await setup_mqtt(session, client + "/", data)
         elif mode == "entities":
-            await entities(session, client + "/", data)
+            await entities(session, client + "/", data, int(args[1]) if len(args) > 1 else None)
         else:
             raise ValueError("unknown mode")
 

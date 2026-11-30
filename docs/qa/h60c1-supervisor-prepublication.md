@@ -189,12 +189,9 @@ This container run proves preservation of the boot setting. The
 whose step 3 calls for a full host reboot with the candidate installed.
 That is a pending pre-publication operator check, independent of GitHub branch
 protection. A GitHub-hosted job cannot reboot its host and resume checking the
-same installation. For this check, use a disposable Supervisor host with a
-persistent private URL rewrite and isolated fixtures. On the exact candidate,
-record `ha apps info 5f8616cb_govee2mqtt_security_local --raw-json` with the
-saved override; set Start on boot on, issue `ha host reboot`, and record that
-the app starts and reconnects to MQTT before any manual start. Restore the
-saved switch afterwards. A container or Supervisor restart is not a host boot.
+same installation. Use the independent [HAOS VM reboot procedure](haos-host-reboot.md)
+to record the running build, new kernel boot ID, Supervisor's startup and
+fresh MQTT/Core state. A container or Supervisor restart is not a host boot.
 
 ### Optional candidate-specific palette smoke
 
