@@ -1,5 +1,12 @@
 # Changes
 
+## 2026.12.01
+
+- Add optional H60C1 color palettes in the add-on configuration. Save and
+  restart the add-on to use them as Home Assistant scenes.
+- A palette sets one to three RGB segments in a single LAN command. It sends
+  no main-light power command and requires no cloud credentials.
+
 ## 2026.11.26
 
 - Add LAN RGB controls for the three logical H60C1 segments and a batched
