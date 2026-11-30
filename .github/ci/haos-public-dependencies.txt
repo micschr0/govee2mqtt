@@ -1,0 +1,14 @@
+auth.docker.io
+checkonline.home-assistant.io
+crates.io
+ghcr.io
+github.com
+index.crates.io
+pkg-containers.githubusercontent.com
+production.cloudflare.docker.com
+docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
+registry-1.docker.io
+services.home-assistant.io
+snapshot.debian.org
+static.crates.io
+version.home-assistant.io

@@ -2,7 +2,9 @@ name: Supervisor HAOS reboot platform probe
 
 on:
   push:
-    branches: ['stable/qa-h60c1-supervisor/kvm-*']
+    branches:
+      - 'stable/qa-h60c1-supervisor/kvm-*'
+      - 'stable/qa-h60c1-supervisor/reboot-*'
 
 permissions:
   contents: read
@@ -10,12 +12,11 @@ permissions:
 jobs:
   haos-reboot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 70
     steps:
       - name: Check KVM access for this runner
         shell: bash
         run: |
-          test "$GITHUB_REF_NAME" = "stable/qa-h60c1-supervisor/kvm-$GITHUB_SHA"
           test -c /dev/kvm || { echo 'No /dev/kvm on this runner'; exit 1; }
           sudo -n python3 - <<'PY'
           import fcntl
@@ -30,8 +31,9 @@ jobs:
           PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Verify that the supported HAOS guest reboots with persistent data
+      - name: Verify HAOS reboot persistence
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -43,4 +45,23 @@ jobs:
           curl --fail --silent --show-error --location --retry 2 --max-time 120 \
             -o "$archive" \
             https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.qcow2.xz
-          bash .github/ci/run-haos-vm-probe.sh "$archive" kvm
+          if [[ $GITHUB_REF_NAME == "stable/qa-h60c1-supervisor/kvm-$GITHUB_SHA" ]]; then
+            bash .github/ci/run-haos-vm-probe.sh "$archive" kvm
+          else
+            pin=.github/ci/h60c1-supervisor-candidate.json
+            candidate=$(jq -er .sha "$pin")
+            test "$GITHUB_REF_NAME" = "stable/qa-h60c1-supervisor/reboot-$candidate-$GITHUB_SHA"
+            selection=$(bash .github/ci/h60c1-supervisor-input.sh \
+              "stable/qa-h60c1-supervisor/upgrade-$candidate-$GITHUB_SHA" "$pin" "$GITHUB_SHA")
+            read -r _ candidate version <<< "$selection"
+            git fetch --no-tags --no-recurse-submodules origin refs/heads/stable/h60c1-palettes
+            test "$(git rev-parse FETCH_HEAD)" = "$candidate"
+            printf 'Candidate SHA/version: %s %s\n' "$candidate" "$version"
+            bash .github/ci/prepare-store-mirror.sh "$RUNNER_TEMP/qa-store" "$PWD" \
+              791f4df9cd8af6e998be9f193fcb59d67c57efa0 2026.11.26 "$candidate" "$version"
+            git --git-dir="$RUNNER_TEMP/qa-store/qa-store.git" bundle create \
+              "$RUNNER_TEMP/qa-store.bundle" refs/heads/candidate
+            bash .github/ci/run-haos-vm-probe.sh --provision "$archive" kvm \
+              "$candidate" "$version" "$RUNNER_TEMP/qa-store/after-package/govee2mqtt_security_local" \
+              "$RUNNER_TEMP/qa-store.bundle"
+          fi

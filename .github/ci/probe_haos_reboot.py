@@ -9,7 +9,7 @@ import time
 import uuid
 
 
-def agent(socket_path, command, **arguments):
+def agent(socket_path, command, *, reply=True, **arguments):
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(4)
         connection.connect(socket_path)
@@ -25,6 +25,8 @@ def agent(socket_path, command, **arguments):
                 raise EOFError("Guest agent closed before synchronization")
             request = {"execute": command, "arguments": arguments}
             connection.sendall(json.dumps(request).encode() + b"\n")
+            if not reply:
+                return None
             response = json.loads(stream.readline())
     if "error" in response:
         raise RuntimeError(f"{command}: {response['error']}")
@@ -44,6 +46,19 @@ def guest_shell(path, script, *args, timeout=7):
             return base64.b64decode(state.get("out-data", "")).decode().splitlines()
         time.sleep(0.25)
     raise TimeoutError("HAOS guest command timed out")
+
+
+def copy_to_guest(path, source, destination):
+    handle = agent(path, "guest-file-open", path=destination, mode="wb")
+    try:
+        with source.open("rb") as stream:
+            while chunk := stream.read(48 * 1024):
+                result = agent(path, "guest-file-write", handle=handle,
+                               **{"buf-b64": base64.b64encode(chunk).decode()})
+                if result["count"] != len(chunk):
+                    raise IOError(f"Short guest write: {destination}")
+    finally:
+        agent(path, "guest-file-close", handle=handle)
 
 
 def wait_for_boot(path, previous=None, timeout=180):
@@ -73,7 +88,7 @@ def main(path, timeout):
     guest_shell(path, 'umask 077; printf "%s\\n" "$1" > /mnt/data/govee-qa-reboot; sync',
                 marker)
     print(f"HAOS boot before reboot: {before}", flush=True)
-    guest_shell(path, "systemctl --no-block reboot")
+    agent(path, "guest-shutdown", mode="reboot", reply=False)
     after, machine_after = wait_for_boot(path, before, timeout=timeout)
     if machine_after != machine or guest_shell(path, "cat /mnt/data/govee-qa-reboot") != [marker]:
         raise RuntimeError("HAOS guest identity or persistent marker changed")

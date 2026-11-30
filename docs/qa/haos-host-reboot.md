@@ -4,6 +4,23 @@ The [Same-ID sidecar](h60c1-supervisor-prepublication.md) proves upgrade,
 restore and preservation of the boot setting. Run it and the exact-candidate
 repository checks independently of this host reboot test.
 
+## Run the exact-candidate job
+
+Pin the reviewed candidate in `.github/ci/h60c1-supervisor-candidate.json`.
+From the resulting harness commit use the launch commands below with
+`branch="stable/qa-h60c1-supervisor/reboot-$CANDIDATE_SHA-$sha"`. The
+workflow checks both SHAs, reads the candidate from `stable/h60c1-palettes`,
+and transfers the verified Git bundle to HAOS through its private guest agent.
+Supervisor installs the source from the private mirror under the regular
+Store ID. The guest uses no forwarded ports or LAN bridge. Its temporary
+user-mode network permits only the reviewed public dependency addresses
+and public DNS; the runner checks that QEMU cannot connect to host loopback.
+After provisioning, the guest powers off cleanly and the same disk boots
+without a virtual NIC. The verifier then requests and observes a second
+kernel boot. It compares the app options, both markers and source identity
+and checks the Supervisor's autostart, MQTT reconnect and fresh Core state.
+The runner discards the synthetic data with the disposable disk.
+
 ## Prove the hosted platform first
 
 The [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)

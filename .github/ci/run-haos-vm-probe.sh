@@ -4,7 +4,15 @@ umask 077
 cd "$(dirname "$0")/../.."
 
 prepared=false
-if [[ ${1:-} == --prepared ]]; then
+provision=false
+if [[ ${1:-} == --provision ]]; then
+  provision=true
+  shift
+  test "$#" -eq 6 || {
+    echo "Usage: $0 --provision OVA_XZ kvm CANDIDATE_SHA VERSION ARCHIVED_APP BUNDLE" >&2
+    exit 2
+  }
+elif [[ ${1:-} == --prepared ]]; then
   prepared=true
   shift
   test "$#" -eq 5 || {
@@ -29,8 +37,12 @@ fi
 
 scratch=$(mktemp -d)
 pid=
+unit=
 cleanup() {
   local status=$?
+  if [[ -n $unit ]]; then
+    timeout 15 sudo -n systemctl stop "$unit" 2>/dev/null || true
+  fi
   if [[ -n $pid ]]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
@@ -59,17 +71,46 @@ else
 fi
 cp -- "$ovmf/OVMF_VARS_4M.fd" "$scratch/vars.fd"
 "${qemu[@]}" --version | head -n 1
+vm=(-machine q35 -accel "$accel" -cpu "$cpu" -smp 2 -m 4096
+  -nodefaults -display none -serial "file:$scratch/console.log"
+  -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE_4M.fd"
+  -drive "if=pflash,format=raw,file=$scratch/vars.fd"
+  -drive "if=virtio,format=qcow2,file=$scratch/haos.qcow2"
+  -device virtio-serial-pci
+  -chardev "socket,id=ga,path=$scratch/ga.sock,server=on,wait=off"
+  -device "virtserialport,chardev=ga,name=org.qemu.guest_agent.0")
+
+if $provision; then
+  test "$accel" = kvm
+  public_ips=$(python3 .github/ci/haos-public-ips.py .github/ci/haos-public-dependencies.txt)
+  printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2\n' > "$scratch/resolv.conf"
+  unit="govee-qa-haos-$$"
+  echo 'Provisioning on QEMU user-mode networking with a dependency IP allowlist, no inbound forwards.'
+  python3 -c 'import errno,socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(("127.0.0.1", 9)) == errno.ECONNREFUSED'
+  sudo -n systemd-run --unit "$unit" --wait --pipe --collect --quiet \
+    --uid "$(id -u)" --gid "$(id -g)" -p "SupplementaryGroups=$(stat -c '%g' /dev/kvm)" \
+    -p IPAddressDeny=any -p "IPAddressAllow=1.1.1.1 8.8.8.8 $public_ips" \
+    -p "BindReadOnlyPaths=$scratch/resolv.conf:$(readlink -f /etc/resolv.conf)" \
+    -p NoNewPrivileges=yes -p Type=exec \
+    /bin/bash -ec '
+      python3 -c "import errno,socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex((\"127.0.0.1\", 9)) in (errno.EPERM, errno.EACCES, errno.EAGAIN, errno.ETIMEDOUT), \"egress filter not enforced\""
+      echo "Egress guard denies host loopback."
+      exec qemu-system-x86_64 "$@"
+    ' bash "${vm[@]}" -netdev user,id=qa-egress,ipv6=off \
+      -device virtio-net-pci,netdev=qa-egress,romfile= &
+  pid=$!
+  timeout --kill-after=20s 37m python3 .github/ci/provision-haos-qa.py "$scratch/ga.sock" "$6" "$3"
+  timeout 480 bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 2; done' bash "$pid"
+  wait "$pid"
+  pid=
+  unit=
+  rm -f -- "$scratch/ga.sock"
+fi
+
 echo "Starting the HAOS guest with $accel, no NIC and no forwarded ports."
-"${qemu[@]}" -machine q35 -accel "$accel" -cpu "$cpu" -smp 2 -m 3072 \
-  -nodefaults -display none -nic none -serial "file:$scratch/console.log" \
-  -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE_4M.fd" \
-  -drive "if=pflash,format=raw,file=$scratch/vars.fd" \
-  -drive "if=virtio,format=qcow2,file=$scratch/haos.qcow2" \
-  -device virtio-serial-pci \
-  -chardev "socket,id=ga,path=$scratch/ga.sock,server=on,wait=off" \
-  -device virtserialport,chardev=ga,name=org.qemu.guest_agent.0 &
+"${qemu[@]}" "${vm[@]}" -nic none &
 pid=$!
-if $prepared; then
+if $prepared || $provision; then
   timeout 15m python3 .github/ci/check-haos-app-reboot.py "$scratch/ga.sock" "$3" "$4" "$5"
 else
   timeout "$((boot_timeout * 2 + 60))" \

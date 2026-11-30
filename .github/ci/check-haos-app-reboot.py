@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import time
 
-from probe_haos_reboot import guest_shell, wait_for_boot
+from probe_haos_reboot import agent, guest_shell, wait_for_boot
 
 
 SNAPSHOT = r'''
@@ -124,7 +124,7 @@ def main():
     print(f"Candidate {args.candidate} ({args.version}), installed image {snapshot[1]}", flush=True)
     print(f"HAOS boot before reboot: {before}", flush=True)
     print(*mqtt, sep="\n", flush=True)
-    guest_shell(args.socket, "systemctl --no-block reboot")
+    agent(args.socket, "guest-shutdown", mode="reboot", reply=False)
 
     after, machine_after = wait_for_boot(args.socket, before)
     if machine_after != machine:
