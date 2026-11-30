@@ -36,7 +36,7 @@ jobs:
               echo 'The candidate branch no longer points at the pinned candidate SHA.' >&2
               exit 1
             fi
-            bash .github/ci/run-store-supervisor.sh "$PWD" \
+            QA_REQUIRE_H60C1_CORE_PROBE=1 bash .github/ci/run-store-supervisor.sh "$PWD" \
               791f4df9cd8af6e998be9f193fcb59d67c57efa0 2026.11.26 \
               "$candidate" "$version"
           fi

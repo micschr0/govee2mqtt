@@ -15,6 +15,10 @@ app="app_$slug"
 package=govee2mqtt_security_local
 fixtures=tests/fixtures/addon
 mirror=/mnt/supervisor/qa-store.git
+case "${QA_REQUIRE_H60C1_CORE_PROBE:-0}" in
+  0|1) ;;
+  *) echo 'QA_REQUIRE_H60C1_CORE_PROBE must be 0 or 1.' >&2; exit 2 ;;
+esac
 
 save_options() {
   if ! api "addons/$1/options" --data-binary @- | jq -e '.result == "ok"' >/dev/null; then
@@ -151,16 +155,34 @@ if [[ -n ${PALETTE_OPTIONS_FIXTURE:-} ]]; then
 else
   echo 'SKIP: optional candidate-specific palette options smoke.'
 fi
+if [[ ${QA_REQUIRE_H60C1_CORE_PROBE:-0} == 1 ]]; then
+  core_probe_log="$scratch/h60c1-core-probe.log"
+  if printf '%s' "$refresh_token" | jq -Rs . |
+      timeout --kill-after=30s 12m python3 .github/ci/h60c1_core_probe.py lab \
+        "$lab" "$core_port" "$slug" | tee "$core_probe_log" &&
+      grep -Fxq 'PASS: H60C1 scene lifecycle in real Core and Mosquitto.' "$core_probe_log"; then
+    :
+  else
+    palette_status=$?
+    echo "FAIL: required H60C1 Core/Broker probe (exit $palette_status); attempting the full backup restore." >&2
+  fi
+else
+  echo 'SKIP: H60C1 Core/Broker probe is not required for this upgrade replay.'
+fi
 
-echo 'Changing options, boot and both markers before restoring the backup.'
-jq -c '{boot:"auto", options:(.temperature_scale = "F")}' "$scratch/after/options.json" |
-  save_options "$slug"
-api "addons/$slug/info" | jq -e \
-  '.result == "ok" and (.data | .boot == "auto" and .options.temperature_scale == "F")' >/dev/null
-docker exec "$lab" docker exec "$app" sh -ec '
-  printf "%s\n" post-update > /data/persistence-marker.txt
-  printf "%s\n" post-update > /app/config/persistence-marker.txt
-'
+if (( palette_status == 0 )); then
+  echo 'Changing options, boot and both markers before restoring the backup.'
+  jq -c '{boot:"auto", options:(.temperature_scale = "F")}' "$scratch/after/options.json" |
+    save_options "$slug"
+  api "addons/$slug/info" | jq -e \
+    '.result == "ok" and (.data | .boot == "auto" and .options.temperature_scale == "F")' >/dev/null
+  docker exec "$lab" docker exec "$app" sh -ec '
+    printf "%s\n" post-update > /data/persistence-marker.txt
+    printf "%s\n" post-update > /app/config/persistence-marker.txt
+  '
+else
+  echo 'Skipping pre-restore writes because the palette check may have left services stopped.'
+fi
 set_mirror_head "$before_sha"
 timeout 60 docker exec "$lab" ha store reload
 assert_regular_store "$before_sha" "$before_version" true

@@ -103,6 +103,7 @@ launch_sidecar() {
   if (( watch_status != 0 )); then return "$watch_status"; fi
   if [[ $mode == upgrade ]]; then
     grep -F 'PASS: regular store app ID, real update' "$log"
+    grep -E '(^|[[:space:]])PASS: H60C1 scene lifecycle in real Core and Mosquitto\.$' "$log"
     grep -F 'PASS: regular store full restore' "$log"
   else
     grep -F "PASS: public Store $store discovered 5f8616cb_govee2mqtt_security_local at $CANDIDATE_SHA ($CANDIDATE_VERSION); no app installed." \
@@ -114,9 +115,9 @@ launch_sidecar upgrade
 ```
 
 Keep the run and job links and the log. Require the `PASS` lines for the real
-update and the full restore. The run's `headSha` is the harness, not the
-product SHA. The candidate's four workflows run on `stable/h60c1-palettes`;
-their proof is independent of the sidecar. An exact matching QA ref is reused
+update, the H60C1 Core/Broker lifecycle and the full restore. The run's
+`headSha` identifies the harness. The candidate's four workflows run on
+`stable/h60c1-palettes`; their proof is independent of the sidecar. An exact matching QA ref is reused
 without another push. For a new ref, the absence check and standard push are
 separate operations, so avoid concurrent pushes to the same QA ref. If you
 need another execution of the same sidecar, use `gh run rerun` on its exact
@@ -145,7 +146,8 @@ args=("$SOURCE_REPO" "$baseline" 2026.11.26 "$CANDIDATE_SHA" "$CANDIDATE_VERSION
 bash .github/ci/prepare-store-mirror.sh "$report/preflight" "${args[@]}"
 
 # Native disposable VM only; verification-profile package builds, no publication.
-timeout --kill-after=90s 45m bash .github/ci/run-store-supervisor.sh "${args[@]}" \
+QA_REQUIRE_H60C1_CORE_PROBE=1 \
+  timeout --kill-after=90s 45m bash .github/ci/run-store-supervisor.sh "${args[@]}" \
   2>&1 | tee "$report/supervisor.log"
 ```
 
@@ -160,6 +162,11 @@ Supervisor 2026.11.0 from the pilot's pinned digest. Core/Mosquitto defaults are
 confirm compatible stable versions on the disposable VM, then set the exact
 `QA_CORE_VERSION` and `QA_MOSQUITTO_VERSION` for a new run. Record their
 versions and image IDs from that run.
+
+For a historical replay with an earlier candidate that predates
+`h60c1_palettes`, run the local harness with `QA_REQUIRE_H60C1_CORE_PROBE=0`.
+That replay gives update and restore evidence for those commits only.
+The pinned GitHub H60C1 upgrade workflow always requires the probe.
 
 A pass requires these observations in order:
 
@@ -206,14 +213,43 @@ saves each value, restarts the running candidate and compares Supervisor
 readback and `/data/options.json`. If omitted, the log says `SKIP`. If it
 fails, the harness still tries the full backup restore, then returns failure.
 
-This check proves options reach the launcher, not that a scene applies or
-withdraws. For runtime proof use the product's exact-candidate synthetic
-fixture and an H60C1 identity: enable the configured palette, restart, observe
-real Core discovery and activation of the scene and the expected UDP batch.
-Withdraw the option and restart with Core running; check the old command
-produces no UDP and inspect the removal behavior. Keep the fixture and
-assertions tied to the reviewed candidate schema and scene identity. The
-historical pilot uses an H6072 fixture for existing entity/MQTT continuity.
+### Required H60C1 Core/Broker lifecycle
+
+The pinned H60C1 upgrade sidecar runs `.github/ci/h60c1_core_probe.py` after it
+verifies the candidate image and before it restores the baseline. It uses
+the installed candidate's `h60c1_palettes` schema and a second loopback lamp,
+an H60C1 at `127.0.0.2`.
+The original H6072 fixture remains the baseline continuity check. The probe
+reuses the installed Core image as a temporary test client and observer in
+the lab's private network namespace. The outer host needs only Python 3;
+the Core image supplies the WebSocket and MQTT clients.
+
+Require `PASS: H60C1 scene lifecycle in real Core and Mosquitto.` from the
+same upgrade run as the update and restore PASS lines. The harness requires
+both a zero exit status and that exact probe line. A failure still goes
+through the full baseline backup restore, then returns failure. The probe
+checks:
+
+- Core discovers an MQTT scene attached to the H60C1. A separately logged-in
+  non-admin calls `scene.turn_on`; Mosquitto receives `APPLY` and the H60C1
+  receives exactly one expected single-segment UDP batch.
+- Renaming preserves the Core registry entry. Restarting Mosquitto
+  reconnects the app and Core to that scene.
+- A colorless row withdraws the scene while Core is online. An empty list
+  clears discovery while Core is stopped. On cold start Core has only the
+  stale registry entry; an administrator removes it through the registry API.
+  At each boundary the old scene call and an explicit old MQTT command
+  produce no control UDP at the synthetic H60C1.
+- With the bridge started first and a retained `APPLY` seeded in Mosquitto,
+  bridge startup, Core birth and re-add produce no control UDP. After
+  clearing the retained test message, explicit activation works again. An
+  online empty reset then removes the scene before backup restore.
+
+For an offline check of the probe's event handling, run
+`python3 .github/ci/test-h60c1-core-probe.py`. Only the full sidecar run proves
+the Core/Broker path. The admin registry API is the backend for manual
+deletion; it does not prove that a person can find the control in the UI.
+The form usability test and physical lamp observations are separate.
 
 ## Exact-candidate evidence and regular Store promotion
 
