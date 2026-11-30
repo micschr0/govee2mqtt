@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "d0508859b54b68bb530bb3bf1c2f9dcb70857ed7"
 CANDIDATE = "791f4df9cd8af6e998be9f193fcb59d67c57efa0"
+HARNESS = "033971e86d3073900ef62090412b4471244c47f7"
 STORE_URL = "https://github.com/micschr0/govee2mqtt"
 
 
@@ -20,6 +21,17 @@ class SupervisorMirrorTest(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.output = Path(scratch.name) / "source"
 
+    def select(self, mode, sha=CANDIDATE, version="2026.11.26",
+               branch_sha=CANDIDATE, branch_harness=HARNESS):
+        manifest = self.output.parent / "candidate.json"
+        manifest.write_text(json.dumps({"sha": sha, "version": version}))
+        return subprocess.run(
+            ["bash", ".github/ci/h60c1-supervisor-input.sh",
+             f"stable/qa-h60c1-supervisor/{mode}-{branch_sha}-{branch_harness}",
+             str(manifest), HARNESS],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+
     def prepare(self, sha=CANDIDATE, version="2026.11.26"):
         return subprocess.run(
             ["bash", ".github/ci/prepare-store-mirror.sh", str(self.output), str(ROOT),
@@ -28,7 +40,11 @@ class SupervisorMirrorTest(unittest.TestCase):
         )
 
     def test_exact_trees_can_be_served_under_the_same_url(self):
-        result = self.prepare()
+        selected = self.select("upgrade")
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        mode, sha, version = selected.stdout.split()
+        self.assertEqual(mode, "upgrade")
+        result = self.prepare(sha, version)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         mirror = self.output / "qa-store.git"
         environment = dict(
@@ -68,6 +84,25 @@ class SupervisorMirrorTest(unittest.TestCase):
         result = self.prepare(version="2026.11.27")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("expected 2026.11.27", result.stderr)
+
+    def test_candidate_pin_must_match_the_qa_branch(self):
+        for pins in ({"branch_sha": BASELINE}, {"branch_harness": CANDIDATE}):
+            with self.subTest(pins=pins):
+                result = self.select("upgrade", **pins)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("exact candidate SHA, harness SHA", result.stderr)
+
+    def test_unset_pin_and_invalid_calendar_version_fail_closed(self):
+        for sha, version in ((None, None), (CANDIDATE, "2026.11.31")):
+            with self.subTest(sha=sha, version=version):
+                result = self.select("upgrade", sha=sha, version=version)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("committed candidate JSON", result.stderr)
+
+    def test_public_discovery_branch_selects_discovery_mode(self):
+        result = self.select("discovery")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"discovery {CANDIDATE} 2026.11.26")
 
 
 class PaletteOptionsSmokeTest(unittest.TestCase):

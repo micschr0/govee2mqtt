@@ -3,8 +3,13 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 
-if [[ $# != 5 ]]; then
+discovery=false
+if [[ $# == 3 && $1 == --public-discovery && $2 =~ ^[0-9a-f]{40}$ &&
+      $3 =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ ]]; then
+  discovery=true
+elif [[ $# != 5 || $1 == --public-discovery ]]; then
   echo "Usage: $0 LOCAL_ABSOLUTE_REPO BASE_SHA BASE_VERSION CANDIDATE_SHA CANDIDATE_VERSION" >&2
+  echo "       $0 --public-discovery CANDIDATE_SHA CANDIDATE_VERSION" >&2
   exit 2
 fi
 
@@ -49,8 +54,12 @@ if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
   exit 2
 fi
 printf 'Supervisor harness SHA: %s\n' "$(git rev-parse HEAD)"
-printf 'Baseline SHA/version: %s %s\nCandidate SHA/version: %s %s\n' "$2" "$3" "$4" "$5"
-bash .github/ci/prepare-store-mirror.sh "$scratch/source" "$@"
+if $discovery; then
+  printf 'Public discovery candidate SHA/version: %s %s\n' "$2" "$3"
+else
+  printf 'Baseline SHA/version: %s %s\nCandidate SHA/version: %s %s\n' "$2" "$3" "$4" "$5"
+  bash .github/ci/prepare-store-mirror.sh "$scratch/source" "$@"
+fi
 
 retry() {
   local attempts=$1
@@ -97,9 +106,11 @@ timeout 120 docker exec "$lab" docker pull "$supervisor@$supervisor_digest"
 docker exec "$lab" docker tag "$supervisor@$supervisor_digest" "$supervisor"
 docker exec "$lab" bash -ec \
   'source /etc/supervisor_scripts/common; test "$SUPERVISOR_VERSION" = 2026.11.0'
-# Only the disposable Supervisor process sees this private Git rewrite.
-docker cp "$lab:/usr/bin/supervisor_run" "$scratch/supervisor_run"
-python3 - "$scratch/supervisor_run" <<'PY'
+launcher=/usr/bin/supervisor_run
+if ! $discovery; then
+  # Only the disposable Supervisor process sees this private Git rewrite.
+  docker cp "$lab:$launcher" "$scratch/supervisor_run"
+  python3 - "$scratch/supervisor_run" <<'PY'
 import sys
 from pathlib import Path
 
@@ -114,18 +125,23 @@ rewrite = (
 assert startup.count(anchor) == 1
 path.write_text(startup.replace(anchor, anchor + rewrite))
 PY
-docker exec -i "$lab" tee /tmp/qa_supervisor_run <"$scratch/supervisor_run" >/dev/null
-docker exec "$lab" bash -n /tmp/qa_supervisor_run
-docker exec --detach "$lab" bash -c 'bash /tmp/qa_supervisor_run >/tmp/qa-supervisor-boot.log 2>&1'
+  launcher=/tmp/qa_supervisor_run
+  docker exec -i "$lab" tee "$launcher" <"$scratch/supervisor_run" >/dev/null
+  docker exec "$lab" bash -n "$launcher"
+fi
+docker exec --detach "$lab" bash -c 'bash "$1" >/tmp/qa-supervisor-boot.log 2>&1' bash "$launcher"
 
 echo 'Waiting for Supervisor and Home Assistant Core.'
 retry 65 ha_check '.version == "2026.11.0"' supervisor info
 echo 'Supervisor 2026.11.0 ready.'
 # Fresh supervised Core defaults to port 80, not the legacy appPort 8123.
-core_port_query="select(.version == \"$core_version\") | .port | numbers | select(. >= 1 and . <= 65535)"
+core_port_query='.port | numbers | select(. >= 1 and . <= 65535)'
+if ! $discovery; then
+  core_port_query="select(.version == \"$core_version\") | $core_port_query"
+fi
 retry 48 ha_check "$core_port_query" core info
 core_port=$(ha_check "$core_port_query" core info)
-echo "Core $core_version reports port $core_port; checking its onboarding API."
+echo "Core reports port $core_port; checking its onboarding API."
 if ! retry 55 core_http_ready "$core_port"; then
   timeout 8 docker exec "$lab" curl --silent --show-error --output /dev/null \
     --write-out 'Core onboarding HTTP status: %{http_code}\n' \
@@ -133,6 +149,24 @@ if ! retry 55 core_http_ready "$core_port"; then
   exit 1
 fi
 echo 'Core onboarding API ready.'
+
+if $discovery; then
+  # shellcheck source=.github/ci/supervisor-api.sh
+  source .github/ci/supervisor-api.sh
+  echo 'Reading the public store from the unmodified Supervisor Git process.'
+  advertised=$(timeout 30 docker exec "$lab" docker exec hassio_supervisor \
+    git ls-remote --symref "$regular_store_url" HEAD refs/heads/main)
+  printf -v expected 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main' "$2" "$2"
+  if [[ $advertised != "$expected" ]]; then
+    echo 'Public HEAD/main does not resolve to the pinned candidate.' >&2
+    exit 1
+  fi
+  register_regular_store
+  assert_regular_store "$2" "$3" false
+  printf 'PASS: public Store %s discovered %s at %s (%s); no app installed.\n' \
+    "$regular_store_url" "$regular_app_id" "$2" "$3"
+  exit
+fi
 
 echo 'Installing the Supervisor-managed test MQTT broker.'
 retry 12 ha_check \

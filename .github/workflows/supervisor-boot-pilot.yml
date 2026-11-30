@@ -1,19 +1,16 @@
-name: Supervisor boot pilot
+name: H60C1 Supervisor sidecar
 
 on:
   push:
-    branches: [stable/qa-supervisor-pilot]
-    paths:
-      - .github/workflows/supervisor-boot-pilot.yml
-      - .github/ci/**
-      - tests/test_supervisor_mirror.py
+    branches:
+      - 'stable/qa-h60c1-supervisor/upgrade-*'
+      - 'stable/qa-h60c1-supervisor/discovery-*'
 
 permissions:
   contents: read
 
 concurrency:
-  group: supervisor-boot-pilot
-  cancel-in-progress: true
+  group: supervisor-h60c1-${{ github.ref }}
 
 jobs:
   boot:
@@ -24,9 +21,22 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Replay the historical regular-ID upgrade (pilot control only)
+      - name: Verify the pinned candidate on a disposable Supervisor
+        shell: bash
         run: |
-          python3 -m unittest discover -s tests -p test_supervisor_mirror.py -v
-          bash .github/ci/run-store-supervisor.sh "$PWD" \
-            d0508859b54b68bb530bb3bf1c2f9dcb70857ed7 2026.11.25 \
-            791f4df9cd8af6e998be9f193fcb59d67c57efa0 2026.11.26
+          selection=$(bash .github/ci/h60c1-supervisor-input.sh \
+            "$GITHUB_REF_NAME" .github/ci/h60c1-supervisor-candidate.json "$GITHUB_SHA")
+          read -r mode candidate version <<< "$selection"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ $mode == discovery ]]; then
+            bash .github/ci/run-store-supervisor.sh --public-discovery "$candidate" "$version"
+          else
+            git fetch --no-tags --no-recurse-submodules origin refs/heads/stable/h60c1-palettes
+            if [[ $(git rev-parse FETCH_HEAD) != "$candidate" ]]; then
+              echo 'The candidate branch no longer points at the pinned candidate SHA.' >&2
+              exit 1
+            fi
+            bash .github/ci/run-store-supervisor.sh "$PWD" \
+              791f4df9cd8af6e998be9f193fcb59d67c57efa0 2026.11.26 \
+              "$candidate" "$version"
+          fi

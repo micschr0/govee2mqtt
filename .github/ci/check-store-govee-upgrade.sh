@@ -10,11 +10,10 @@ after_sha=${6:?candidate SHA required}
 after_version=${7:?candidate version required}
 # shellcheck source=.github/ci/supervisor-api.sh
 source .github/ci/supervisor-api.sh
-slug=5f8616cb_govee2mqtt_security_local
+slug=$regular_app_id
 app="app_$slug"
 package=govee2mqtt_security_local
 fixtures=tests/fixtures/addon
-store_url=https://github.com/micschr0/govee2mqtt
 mirror=/mnt/supervisor/qa-store.git
 
 save_options() {
@@ -79,23 +78,9 @@ set_mirror_head() {
   docker exec "$lab" git --git-dir="$mirror" \
     update-ref refs/heads/main "$1"
   actual=$(timeout 15 docker exec "$lab" docker exec hassio_supervisor \
-    git ls-remote "$store_url" refs/heads/main)
+    git ls-remote "$regular_store_url" refs/heads/main)
   test "$actual" = "$1"$'\t'refs/heads/main
   printf 'Private mirror serves %s for the unchanged store URL.\n' "$1"
-}
-
-assert_store() {
-  local revision=$1 version=$2 installed=$3
-  api store |
-    jq -e --arg url "$store_url" --arg slug "$slug" --arg version "$version" --argjson installed "$installed" '
-      .result == "ok" and
-      any(.data.repositories[]; .source == $url and .slug == "5f8616cb") and
-      any(.data.addons[]; .slug == $slug and .version_latest == $version and .installed == $installed)
-    ' >/dev/null
-  test "$(timeout 8 docker exec "$lab" docker exec hassio_supervisor \
-    git -C /data/apps/git/5f8616cb config --local --get remote.origin.url)" = "$store_url"
-  test "$(timeout 8 docker exec "$lab" docker exec hassio_supervisor \
-    git -C /data/apps/git/5f8616cb rev-parse HEAD)" = "$revision"
 }
 
 start_lamp() {
@@ -104,10 +89,8 @@ start_lamp() {
 
 docker cp "$scratch/qa-store.git" "$lab:/mnt/supervisor/"
 set_mirror_head "$before_sha"
-jq -cn --arg repository "$store_url" '{repository:$repository}' |
-  api store/repositories --data-binary @- |
-  jq -e 'if .result == "ok" then true else error(.message // "Repository registration failed") end' >/dev/null
-assert_store "$before_sha" "$before_version" false
+register_regular_store
+assert_regular_store "$before_sha" "$before_version" false
 
 echo 'Configuring synthetic credentials on the disposable broker.'
 api addons/core_mosquitto/info |
@@ -148,7 +131,7 @@ backup_slug=$(timeout 180 docker exec "$lab" ha backups new --name govee-qa-base
 echo 'Updating the installed app without uninstalling or changing its ID.'
 set_mirror_head "$after_sha"
 timeout 60 docker exec "$lab" ha store reload
-assert_store "$after_sha" "$after_version" true
+assert_regular_store "$after_sha" "$after_version" true
 api "addons/$slug/info" | jq -e --arg version "$after_version" \
   '.result == "ok" and (.data | .update_available and .version_latest == $version)' >/dev/null
 timeout 720 docker exec "$lab" ha apps update "$slug" --no-progress
@@ -180,7 +163,7 @@ docker exec "$lab" docker exec "$app" sh -ec '
 '
 set_mirror_head "$before_sha"
 timeout 60 docker exec "$lab" ha store reload
-assert_store "$before_sha" "$before_version" true
+assert_regular_store "$before_sha" "$before_version" true
 echo 'Restoring the full baseline backup in the disposable lab.'
 timeout 240 docker exec "$lab" ha backups restore "$backup_slug" --no-progress --raw-json |
   jq -e '.result == "ok"' >/dev/null
@@ -188,7 +171,7 @@ if ! assert_app "$before_version"; then
   timeout 90 docker exec "$lab" ha apps start "$slug" --no-progress
 fi
 assert_app "$before_version"
-assert_store "$before_sha" "$before_version" true
+assert_regular_store "$before_sha" "$before_version" true
 assert_build "$before_sha" "$before_version" before
 start_lamp
 wait_for_mqtt "$before_version"

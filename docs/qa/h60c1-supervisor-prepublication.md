@@ -17,7 +17,93 @@ starts from the published `2026.11.26` package tree at
 checked. Recheck the public version before promotion; if it advanced, use the
 then-installed baseline and retest.
 
-## Run from the separate harness checkout
+## Run on GitHub's disposable amd64 runner
+
+Use the separate harness checkout. After product review, push the exact
+candidate to `refs/heads/stable/h60c1-palettes` for the package and repository
+checks. Fill the committed sidecar pin only after the candidate SHA and
+version are final. The sidecar checks both SHAs against the QA branch name and,
+for upgrade mode, the head fetched directly from `stable/h60c1-palettes`.
+It refuses an unset pin or a different commit. It never checks out or uses
+the candidate as the source of the workflow.
+
+Run the launch commands below with an authenticated maintainer Git
+connection allowed to create branches containing workflow changes and a
+`gh` login with Actions read access. For HTTPS token pushes this requires
+Contents and Workflows write on a fine-grained token (or `repo` and
+`workflow` on a classic token). Use an operator credential, not an Actions
+`GITHUB_TOKEN` push, which would suppress the new push-triggered workflow.
+GitHub Actions and the `ubuntu-24.04` hosted runner must be enabled. The job
+itself needs only `contents: read` and uses no repository secrets.
+
+```bash
+set -euo pipefail
+umask 077
+export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
+: "${CANDIDATE_SHA:?exact reviewed commit}"
+: "${CANDIDATE_VERSION:?distinct version from config.yaml}"
+repo=micschr0/govee2mqtt
+store=https://github.com/$repo
+pin=.github/ci/h60c1-supervisor-candidate.json
+candidate_ref=refs/heads/stable/h60c1-palettes
+
+test -z "$(git status --porcelain)"
+test "$(git ls-remote --exit-code "$store" "$candidate_ref")" = \
+  "$CANDIDATE_SHA"$'\t'"$candidate_ref"
+jq -n --arg sha "$CANDIDATE_SHA" --arg version "$CANDIDATE_VERSION" \
+  '{sha:$sha,version:$version}' > "$pin"
+git add -- "$pin"
+git commit -m 'test: pin the reviewed H60C1 candidate'
+HARNESS_SHA=$(git rev-parse HEAD)
+
+launch_sidecar() {
+  local mode=$1 branch ref existing run_id attempt metadata watch_status=0
+  branch="stable/qa-h60c1-supervisor/$mode-$CANDIDATE_SHA-$HARNESS_SHA"
+  ref="refs/heads/$branch"
+  bash .github/ci/h60c1-supervisor-input.sh "$branch" "$pin" "$HARNESS_SHA"
+  existing=$(git ls-remote "$store" "$ref")
+  test -z "$existing"
+  # Empty expected value: create only; cannot overwrite an existing branch.
+  git push --force-with-lease="$ref:" "$store" "$HARNESS_SHA:$ref"
+  for attempt in {1..30}; do
+    run_id=$(gh api --method GET "repos/$repo/actions/runs" \
+      -f event=push -f branch="$branch" -f head_sha="$HARNESS_SHA" \
+      --jq '[.workflow_runs[] | select(.path == ".github/workflows/supervisor-boot-pilot.yml")][0].id // empty')
+    [[ -z $run_id ]] || break
+    sleep 5
+  done
+  if [[ -z $run_id ]]; then
+    echo "No Sidecar run found for $branch at $HARNESS_SHA." >&2
+    return 1
+  fi
+  timeout 50m gh run watch --repo "$repo" "$run_id" --interval 10 --exit-status || watch_status=$?
+  metadata=$(gh run view --repo "$repo" "$run_id" --json headSha,headBranch,conclusion,url,jobs)
+  jq -e --arg sha "$HARNESS_SHA" --arg branch "$branch" \
+    'select(.headSha == $sha and .headBranch == $branch)' <<< "$metadata"
+  gh run view --repo "$repo" "$run_id" --log > "supervisor-$mode-$run_id.log"
+  grep -F "Supervisor harness SHA: $HARNESS_SHA" "supervisor-$mode-$run_id.log"
+  grep -Fi "candidate SHA/version: $CANDIDATE_SHA $CANDIDATE_VERSION" "supervisor-$mode-$run_id.log"
+  if (( watch_status != 0 )); then return "$watch_status"; fi
+  if [[ $mode == upgrade ]]; then
+    grep -F 'PASS: regular store app ID, real update' "supervisor-$mode-$run_id.log"
+    grep -F 'PASS: regular store full restore' "supervisor-$mode-$run_id.log"
+  else
+    grep -F "PASS: public Store $store discovered 5f8616cb_govee2mqtt_security_local at $CANDIDATE_SHA ($CANDIDATE_VERSION); no app installed." \
+      "supervisor-$mode-$run_id.log"
+  fi
+}
+
+launch_sidecar upgrade
+```
+
+Keep the run and job links and the log. Require the `PASS` lines for the real
+update and the full restore. The run's `headSha` is the harness, not the
+product SHA. The candidate's four workflows run on `stable/h60c1-palettes`;
+their proof is independent of the sidecar. Reuse an existing sidecar run for
+the same two SHAs or use `gh run rerun` on its exact run ID; do not overwrite
+an existing QA branch. Re-review the pinned diff before pushing it.
+
+## Run locally when a disposable native VM is available
 
 Set `SOURCE_REPO` to an absolute path to a **local** Git repository containing
 both commits (an imported bundle or a clone with the exact objects is enough).
@@ -78,7 +164,9 @@ A pass requires these observations in order:
    entity identities must return. A manual start after restore, if needed to
    check runtime, is never counted as autostart.
 
-This container run proves preservation of the boot setting. For the actual
+This container run proves preservation of the boot setting. A GitHub-hosted
+job cannot reboot its host and resume checking the same installed Supervisor;
+restarting the nested lab does not exercise a real host boot. For the actual
 boot gate, use a separate disposable Supervisor host with a persistent private
 URL rewrite and isolated fixtures as in
 [operator acceptance](stable-supervisor-upgrade.md). On the exact candidate,
@@ -114,8 +202,8 @@ historical pilot uses an H6072 fixture for existing entity/MQTT continuity.
   acceptance. Record attributable owner observations pending if they require
   the installed public Store version; synthetic tests do not establish device
   behavior.
-- After separate approval for a verification push, a dedicated
-  `refs/heads/stable/h60c1-palettes` pointing **directly** at `CANDIDATE_SHA`
+- A verification push to `refs/heads/stable/h60c1-palettes` pointing
+  **directly** at `CANDIDATE_SHA`
   triggers Rust, Store integrity, Security, and Package verification. The
   Supervisor sidecar is independent of that push. Package verification must
   show two successful native jobs for the exact SHA: `Package / amd64` on
@@ -142,6 +230,21 @@ historical pilot uses an H6072 fixture for existing entity/MQTT continuity.
   integrity. A fresh disposable regular Store refresh must discover that
   version for the same full ID; public ref and package checks alone do not
   prove Supervisor discovery.
+
+**Real public discovery after promotion:** with the same pinned `HARNESS_SHA`
+and `launch_sidecar` function, run `launch_sidecar discovery` after
+`git ls-remote --symref "$store" HEAD refs/heads/main` shows the exact candidate
+as the default `main`. This creates a separate QA branch. The operation reads
+the public repository from a fresh Supervisor without any URL rewrite. Store
+registration affects only that disposable lab. The job requires the expected
+public SHA, exact origin URL, cached commit, app ID and offered version and
+prints `PASS: public Store …`; it does not install or build the app. A native
+disposable VM can run the same operation without an Actions push:
+
+```bash
+bash .github/ci/run-store-supervisor.sh --public-discovery \
+  "$CANDIDATE_SHA" "$CANDIDATE_VERSION"
+```
 
 Read-only checks, run outside the rewrite environment:
 
