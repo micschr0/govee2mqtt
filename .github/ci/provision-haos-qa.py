@@ -11,6 +11,15 @@ from probe_haos_reboot import agent, copy_to_guest, guest_shell, wait_for_boot
 ROOT = Path(__file__).resolve().parents[2]
 APP = "5f8616cb_govee2mqtt_security_local"
 
+PIN_SUPERVISOR = r'''
+set -o pipefail
+repo=ghcr.io/home-assistant/amd64-hassio-supervisor
+image="$repo:2026.11.0@sha256:d05746deeda1a03e3e319bc022ab2e029c0d336bd4aa5094802bf8286ed10395"
+docker pull "$image" >/dev/null
+docker tag "$image" "$repo:latest"
+systemctl restart --no-block haos-supervisor
+'''
+
 READY = r'''
 set -o pipefail
 wanted() {
@@ -38,7 +47,10 @@ wanted Mosquitto "$broker" 7.1.3
 
 def main(socket, bundle, candidate):
     boot, _ = wait_for_boot(socket, timeout=240)
-    print(f"HAOS provision boot ID: {boot}; waiting for Supervisor, Core and the broker catalog.", flush=True)
+    print(f"HAOS provision boot ID: {boot}; installing the pinned Supervisor image.", flush=True)
+    guest_shell(socket, "systemctl start docker", timeout=90)
+    guest_shell(socket, PIN_SUPERVISOR, timeout=240)
+    print("Waiting for Supervisor, Core and the broker catalog.", flush=True)
     deadline = time.monotonic() + 600
     while True:
         try:
