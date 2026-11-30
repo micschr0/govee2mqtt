@@ -48,23 +48,38 @@ pin=.github/ci/h60c1-supervisor-candidate.json
 candidate_ref=refs/heads/stable/h60c1-palettes
 
 test -z "$(git status --porcelain)"
-test "$(git ls-remote --exit-code "$store" "$candidate_ref")" = \
-  "$CANDIDATE_SHA"$'\t'"$candidate_ref"
-jq -n --arg sha "$CANDIDATE_SHA" --arg version "$CANDIDATE_VERSION" \
-  '{sha:$sha,version:$version}' > "$pin"
-git add -- "$pin"
-git commit -m 'test: pin the reviewed H60C1 candidate'
+if ! jq -e --arg sha "$CANDIDATE_SHA" --arg version "$CANDIDATE_VERSION" \
+  '.sha == $sha and .version == $version' "$pin" >/dev/null; then
+  jq -n --arg sha "$CANDIDATE_SHA" --arg version "$CANDIDATE_VERSION" \
+    '{sha:$sha,version:$version}' > "$pin"
+  git add -- "$pin"
+  git commit -m 'test: pin the reviewed H60C1 candidate'
+fi
 HARNESS_SHA=$(git rev-parse HEAD)
+report=$(mktemp -d)
 
 launch_sidecar() {
-  local mode=$1 branch ref existing run_id attempt metadata watch_status=0
+  local mode=$1 branch ref expected existing confirmed run_id attempt metadata log watch_status=0
   branch="stable/qa-h60c1-supervisor/$mode-$CANDIDATE_SHA-$HARNESS_SHA"
   ref="refs/heads/$branch"
-  bash .github/ci/h60c1-supervisor-input.sh "$branch" "$pin" "$HARNESS_SHA"
-  existing=$(git ls-remote "$store" "$ref")
-  test -z "$existing"
-  # Empty expected value: create only; cannot overwrite an existing branch.
-  git push --force-with-lease="$ref:" "$store" "$HARNESS_SHA:$ref"
+  bash .github/ci/h60c1-supervisor-input.sh "$branch" "$pin" "$HARNESS_SHA" || return
+  if [[ $mode == upgrade ]]; then
+    test "$(git ls-remote --exit-code "$store" "$candidate_ref")" = \
+      "$CANDIDATE_SHA"$'\t'"$candidate_ref" || return
+  fi
+  expected="$HARNESS_SHA"$'\t'"$ref"
+  existing=$(git ls-remote --heads "$store" "$ref") || return
+  if [[ -z $existing ]]; then
+    git -c push.followTags=false push "$store" "$HARNESS_SHA:$ref" || return
+  elif [[ $existing != "$expected" ]]; then
+    echo "QA ref exists at a different SHA: $existing" >&2
+    return 1
+  fi
+  confirmed=$(git ls-remote --exit-code --heads "$store" "$ref") || return
+  if [[ $confirmed != "$expected" ]]; then
+    echo "QA ref did not resolve to $HARNESS_SHA: $confirmed" >&2
+    return 1
+  fi
   for attempt in {1..30}; do
     run_id=$(gh api --method GET "repos/$repo/actions/runs" \
       -f event=push -f branch="$branch" -f head_sha="$HARNESS_SHA" \
@@ -80,16 +95,18 @@ launch_sidecar() {
   metadata=$(gh run view --repo "$repo" "$run_id" --json headSha,headBranch,conclusion,url,jobs)
   jq -e --arg sha "$HARNESS_SHA" --arg branch "$branch" \
     'select(.headSha == $sha and .headBranch == $branch)' <<< "$metadata"
-  gh run view --repo "$repo" "$run_id" --log > "supervisor-$mode-$run_id.log"
-  grep -F "Supervisor harness SHA: $HARNESS_SHA" "supervisor-$mode-$run_id.log"
-  grep -Fi "candidate SHA/version: $CANDIDATE_SHA $CANDIDATE_VERSION" "supervisor-$mode-$run_id.log"
+  log="$report/supervisor-$mode-$run_id.log"
+  gh run view --repo "$repo" "$run_id" --log > "$log"
+  printf 'Full run log: %s\n' "$log"
+  grep -F "Supervisor harness SHA: $HARNESS_SHA" "$log"
+  grep -Fi "candidate SHA/version: $CANDIDATE_SHA $CANDIDATE_VERSION" "$log"
   if (( watch_status != 0 )); then return "$watch_status"; fi
   if [[ $mode == upgrade ]]; then
-    grep -F 'PASS: regular store app ID, real update' "supervisor-$mode-$run_id.log"
-    grep -F 'PASS: regular store full restore' "supervisor-$mode-$run_id.log"
+    grep -F 'PASS: regular store app ID, real update' "$log"
+    grep -F 'PASS: regular store full restore' "$log"
   else
     grep -F "PASS: public Store $store discovered 5f8616cb_govee2mqtt_security_local at $CANDIDATE_SHA ($CANDIDATE_VERSION); no app installed." \
-      "supervisor-$mode-$run_id.log"
+      "$log"
   fi
 }
 
@@ -99,9 +116,11 @@ launch_sidecar upgrade
 Keep the run and job links and the log. Require the `PASS` lines for the real
 update and the full restore. The run's `headSha` is the harness, not the
 product SHA. The candidate's four workflows run on `stable/h60c1-palettes`;
-their proof is independent of the sidecar. Reuse an existing sidecar run for
-the same two SHAs or use `gh run rerun` on its exact run ID; do not overwrite
-an existing QA branch. Re-review the pinned diff before pushing it.
+their proof is independent of the sidecar. An exact matching QA ref is reused
+without another push. For a new ref, the absence check and standard push are
+separate operations, so avoid concurrent pushes to the same QA ref. If you
+need another execution of the same sidecar, use `gh run rerun` on its exact
+run ID. Re-review the pinned diff before pushing it.
 
 ## Run locally when a disposable native VM is available
 
@@ -164,12 +183,14 @@ A pass requires these observations in order:
    entity identities must return. A manual start after restore, if needed to
    check runtime, is never counted as autostart.
 
-This container run proves preservation of the boot setting. A GitHub-hosted
-job cannot reboot its host and resume checking the same installed Supervisor;
-restarting the nested lab does not exercise a real host boot. For the actual
-boot gate, use a separate disposable Supervisor host with a persistent private
-URL rewrite and isolated fixtures as in
-[operator acceptance](stable-supervisor-upgrade.md). On the exact candidate,
+This container run proves preservation of the boot setting. The
+[stable release gates](../RELEASE.md#stable-release-gates) require the linked
+[same-ID operator procedure](stable-supervisor-upgrade.md#update-and-restore-under-the-same-id),
+whose step 3 calls for a full host reboot with the candidate installed.
+That is a pending pre-publication operator check, independent of GitHub branch
+protection. A GitHub-hosted job cannot reboot its host and resume checking the
+same installation. For this check, use a disposable Supervisor host with a
+persistent private URL rewrite and isolated fixtures. On the exact candidate,
 record `ha apps info 5f8616cb_govee2mqtt_security_local --raw-json` with the
 saved override; set Start on boot on, issue `ha host reboot`, and record that
 the app starts and reconnects to MQTT before any manual start. Restore the
