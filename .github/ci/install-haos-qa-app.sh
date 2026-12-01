@@ -56,7 +56,13 @@ docker exec -i homeassistant python3 /config/qa_core_probe.py setup "$port" < "$
   jq -Rce 'select(length > 0)' > /mnt/data/govee-qa-refresh.json
 test -s /mnt/data/govee-qa-refresh.json
 
-ha apps install "$slug" --no-progress --raw-json | ok
+if ! ha apps install "$slug" --no-progress --raw-json | ok; then
+  # This is the build stage, before the bridge receives any MQTT settings.
+  docker logs --tail 200 hassio_supervisor 2>&1 |
+    grep -Ei 'build|failed|error|timeout|lookup|no space' |
+    grep -viE 'token|authorization|password|credential' | tail -35 >&2 || true
+  exit 1
+fi
 jq -c '{boot:"auto",options:(.mqtt_host = "127.0.0.1" | .scan = "127.0.0.1")}' "$fixture" |
   api "addons/$slug/options" --data-binary @- | ok
 echo 'Supervisor installed and configured the candidate; no app start was requested.'
