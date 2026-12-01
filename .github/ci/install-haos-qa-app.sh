@@ -60,6 +60,12 @@ engine=$(docker version --format '{{.Server.Version}}')
 test "$engine" = 29.8.2
 docker load -i /dev/disk/by-id/virtio-govee-qa-builder >/dev/null
 docker image inspect "docker:$engine-cli" >/dev/null
+if ! curl -fsSL --max-time 25 -o /dev/null \
+  https://snapshot.debian.org/archive/debian/20261122T000000Z/dists/trixie/InRelease; then
+  echo 'The HAOS guest cannot fetch the pinned Debian InRelease over HTTPS.' >&2
+  getent ahostsv4 snapshot.debian.org >&2 || true
+  exit 1
+fi
 
 if ! ha apps install "$slug" --no-progress --raw-json | ok; then
   # This is the build stage, before the bridge receives any MQTT settings.

@@ -16,6 +16,9 @@ for host in Path(sys.argv[1]).read_text().splitlines():
         addresses.add(str(ip))
 if not addresses:
     raise SystemExit("Empty dependency allowlist")
+# Public anycast A records returned for snapshot.debian.org by both public DNS
+# providers. The runner's regional resolver may return different Fastly nodes.
+addresses.update(f"151.101.{site}.132" for site in (2, 66, 130, 194))
 # The runner and guest resolvers can select different GitHub endpoints.
 github = json.loads(sys.stdin.read())
 for service, minimum_prefix in (("packages", 24), ("git", 20)):
