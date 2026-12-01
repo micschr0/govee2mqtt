@@ -77,5 +77,5 @@ api "addons/$slug/info" | jq -e --arg version "$version" --arg slug "$slug" '
   .result == "ok" and (.data | .slug == $slug and .version == $version and .state == "stopped")
 ' >/dev/null
 printf 'Supervisor restored the candidate with the verified runner image %s.\n' "$image_id"
-jq -c '{boot:"auto",options:(.mqtt_host = "127.0.0.1" | .scan = "127.0.0.1")}' "$fixture" |
+jq -c '{boot:"auto",options:(.mqtt_host = "127.0.0.1" | .scan = "127.0.0.1" | .h60c1_palettes = [])}' "$fixture" |
   api "addons/$slug/options" --data-binary @- | ok
