@@ -65,7 +65,11 @@ printf '%s  %s\n' "$backup_sha" "$backup_disk" | sha256sum -c
 backup=$(docker exec -i hassio_cli sh -ec '
   curl --silent --show-error --fail --header "Authorization: Bearer $SUPERVISOR_TOKEN" \
     --form "file=@-;filename=govee-qa-candidate.tar" http://supervisor/backups/new/upload
-' < "$backup_disk" | jq -er 'select(.result == "ok") | .data.slug | select(test("^[a-f0-9]{8}$"))')
+' < "$backup_disk" | jq -er 'select(.result == "ok") | .data.slug | strings')
+case "$backup" in
+  *[!0-9a-f]*|'') echo 'Supervisor returned an invalid backup slug.' >&2; exit 1 ;;
+esac
+test "${#backup}" -eq 8
 ha backups restore "$backup" --app "$slug" --homeassistant=false --no-progress --raw-json | ok
 image="5f8616cb/amd64-addon-govee2mqtt_security_local:$version"
 test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image_id"
