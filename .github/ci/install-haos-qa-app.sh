@@ -57,19 +57,16 @@ docker exec -i homeassistant python3 /config/qa_core_probe.py setup "$port" < "$
 test -s /mnt/data/govee-qa-refresh.json
 
 engine=$(docker version --format '{{.Server.Version}}')
-if ! docker pull "docker:$engine-cli" >/dev/null 2>/mnt/data/govee-qa-builder-error; then
-  # Registry errors can contain signed redirect queries; print only host/IP details.
-  printf 'Unable to pull the Supervisor builder docker:%s-cli.\n' "$engine" >&2
-  sed -nE 's#.*https?://([A-Za-z0-9.-]+).*#dependency host: \1#p; s#.*dial tcp ([0-9.]+):([0-9]+):.*#failed connection: \1:\2#p' \
-    /mnt/data/govee-qa-builder-error >&2
-  exit 1
-fi
+test "$engine" = 29.8.2
+docker load -i /dev/disk/by-id/virtio-govee-qa-builder >/dev/null
+docker image inspect "docker:$engine-cli" >/dev/null
 
 if ! ha apps install "$slug" --no-progress --raw-json | ok; then
   # This is the build stage, before the bridge receives any MQTT settings.
   docker logs --tail 200 hassio_supervisor 2>&1 |
     grep -Ei 'build|failed|error|timeout|lookup|no space' |
-    grep -viE 'token|authorization|password|credential' | tail -35 >&2 || true
+    sed -E 's#(https?://[^ ?"]+)\?[^ "]+#\1?[redacted]#g' |
+    grep -viE 'authorization|password|credential' | tail -35 >&2 || true
   exit 1
 fi
 jq -c '{boot:"auto",options:(.mqtt_host = "127.0.0.1" | .scan = "127.0.0.1")}' "$fixture" |

@@ -8,8 +8,8 @@ provision=false
 if [[ ${1:-} == --provision ]]; then
   provision=true
   shift
-  test "$#" -eq 6 || {
-    echo "Usage: $0 --provision OVA_XZ kvm CANDIDATE_SHA VERSION ARCHIVED_APP BUNDLE" >&2
+  test "$#" -eq 7 || {
+    echo "Usage: $0 --provision OVA_XZ kvm CANDIDATE_SHA VERSION ARCHIVED_APP BUNDLE BUILDER_TAR" >&2
     exit 2
   }
 elif [[ ${1:-} == --prepared ]]; then
@@ -98,6 +98,8 @@ if $provision; then
       echo "Egress guard denies host loopback."
       exec qemu-system-x86_64 "$@"
     ' bash "${vm[@]}" -netdev user,id=qa-egress,ipv6=off \
+      -drive "if=none,id=qa-builder,format=raw,readonly=on,file=$7" \
+      -device "virtio-blk-pci,drive=qa-builder,serial=govee-qa-builder" \
       -device virtio-net-pci,netdev=qa-egress,romfile= &
   pid=$!
   timeout --kill-after=20s 37m python3 .github/ci/provision-haos-qa.py "$scratch/ga.sock" "$6" "$3"
