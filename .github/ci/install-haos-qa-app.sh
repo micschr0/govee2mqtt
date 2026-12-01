@@ -22,12 +22,18 @@ ok() {
     >/dev/null
 }
 
-docker exec hassio_supervisor sh -ec '
-  git init -q --bare --initial-branch=main /data/qa-store.git
-  git --git-dir=/data/qa-store.git fetch --quiet /data/govee-qa.bundle \
-    refs/heads/candidate:refs/heads/main
-  git config --system url.file:///data/qa-store.git.insteadOf "$1"
-' sh "$store"
+# Keep the mirror inside Supervisor's AppArmor-approved apps data tree.
+mirror=/data/apps/qa-store.git
+docker exec hassio_supervisor git init -q --bare --initial-branch=main "$mirror"
+docker exec hassio_supervisor git --git-dir="$mirror" fetch --quiet /data/govee-qa.bundle \
+  refs/heads/candidate:refs/heads/main
+gitconfig=/mnt/data/govee-qa-gitconfig
+if docker exec hassio_supervisor test -f /etc/gitconfig; then
+  docker cp hassio_supervisor:/etc/gitconfig "$gitconfig"
+fi
+# Git may read /etc/gitconfig, but the confined Git process may not write it.
+printf '\n[url "file://%s"]\n\tinsteadOf = %s\n' "$mirror" "$store" >> "$gitconfig"
+docker cp "$gitconfig" hassio_supervisor:/etc/gitconfig
 test "$(docker exec hassio_supervisor git ls-remote "$store" refs/heads/main | cut -f1)" = "$candidate"
 jq -cn --arg repository "$store" '{repository:$repository}' |
   api store/repositories --data-binary @- | ok
