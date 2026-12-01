@@ -73,9 +73,22 @@ boot_time=$(awk '$1 == "btime" {print $2}' /proc/stat)
 test -n "$boot_time"
 docker logs --since "$boot_time" hassio_supervisor 2>&1 |
   awk -v phase="Phase 'services' starting" -v start="Starting Docker app ${image%:*} with version $1" '
-    /Phase .* starting/ { services = index($0, phase) }
-    services && index($0, start) && substr($0, index($0, start)) == start { print; found = 1 }
-    END { exit !found }
+    { gsub(/\033\[[0-9;]*m/, "") }
+    /\[supervisor.apps.manager\] Phase .* starting [0-9]+ apps$/ {
+      services = index($0, phase)
+      print > "/dev/stderr"
+    }
+    /\[supervisor.docker.app\] Starting Docker app / {
+      print > "/dev/stderr"
+      if (services && index($0, start) && substr($0, index($0, start)) == start) {
+        print
+        found = 1
+      }
+    }
+    END {
+      if (!found) print "No exact Supervisor services-phase start for: " start > "/dev/stderr"
+      exit !found
+    }
   '
 '''
 
@@ -137,6 +150,7 @@ def main():
         raise RuntimeError("The reboot did not return to the same HAOS guest")
     print(f"HAOS boot after reboot: {after}", flush=True)
     mqtt = wait_for_runtime(args.socket, args.version)
+    print(*mqtt, sep="\n", flush=True)
     startup = guest_shell(args.socket, AUTOSTART, args.version)
     if guest_shell(args.socket, SNAPSHOT, args.candidate, args.version, *hashes,
                    timeout=25) != snapshot:
@@ -146,7 +160,7 @@ def main():
                 "docker exec --detach homeassistant python3 /config/qa_core_probe.py lamp 100")
     if guest_shell(args.socket, CORE_ENTITIES, "255", timeout=120) != entities:
         raise RuntimeError("Fresh HA MQTT state did not return under the original entity IDs")
-    print(*startup, *mqtt, sep="\n")
+    print(*startup, sep="\n")
     print(f"Core observed fresh 100% lamp brightness under the original MQTT entity IDs: {entities[0]}")
     print("PASS: Supervisor booted the same candidate and MQTT reconnected without a manual start.")
     print("PASS: Same image, options and both markers; fresh fixture state under the same HA IDs.")
