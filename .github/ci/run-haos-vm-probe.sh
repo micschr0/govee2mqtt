@@ -82,7 +82,8 @@ vm=(-machine q35 -accel "$accel" -cpu "$cpu" -smp 2 -m 4096
 
 if $provision; then
   test "$accel" = kvm
-  public_ips=$(python3 .github/ci/haos-public-ips.py .github/ci/haos-public-dependencies.txt)
+  public_ips=$(curl -fsS --max-time 20 https://api.github.com/meta |
+    python3 .github/ci/haos-public-ips.py .github/ci/haos-public-dependencies.txt)
   printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2\n' > "$scratch/resolv.conf"
   unit="govee-qa-haos-$$"
   echo 'Provisioning on QEMU user-mode networking with a dependency IP allowlist, no inbound forwards.'

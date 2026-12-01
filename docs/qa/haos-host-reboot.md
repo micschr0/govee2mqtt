@@ -13,8 +13,9 @@ workflow checks both SHAs, reads the candidate from `stable/h60c1-palettes`,
 and transfers the verified Git bundle to HAOS through its private guest agent.
 Supervisor installs the source from the private mirror under the regular
 Store ID. The guest uses no forwarded ports or LAN bridge. Its temporary
-user-mode network permits only the reviewed public dependency addresses
-and public DNS; the runner checks that QEMU cannot connect to host loopback.
+user-mode network permits only the reviewed public dependency addresses,
+the published GitHub Packages IPv4 endpoints and public DNS. The runner
+checks that QEMU cannot connect to host loopback.
 After provisioning, the guest powers off cleanly and the same disk boots
 without a virtual NIC. The verifier then requests and observes a second
 kernel boot. It compares the app options, both markers and source identity
