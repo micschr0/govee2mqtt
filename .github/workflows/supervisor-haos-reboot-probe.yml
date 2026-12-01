@@ -33,6 +33,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Fetch GitHub dependency network metadata
+        if: startsWith(github.ref_name, 'stable/qa-h60c1-supervisor/reboot-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 30 gh api meta > "$RUNNER_TEMP/qa-github-meta.json"
       - name: Verify HAOS reboot persistence
         shell: bash
         run: |
@@ -66,5 +71,5 @@ jobs:
               "$RUNNER_TEMP/qa-store" "$candidate" "$version" "$backup"
             bash .github/ci/run-haos-vm-probe.sh --provision "$archive" kvm \
               "$candidate" "$version" "$RUNNER_TEMP/qa-store/after-package/govee2mqtt_security_local" \
-              "$RUNNER_TEMP/qa-store.bundle" "$backup"
+              "$RUNNER_TEMP/qa-store.bundle" "$backup" "$RUNNER_TEMP/qa-github-meta.json"
           fi

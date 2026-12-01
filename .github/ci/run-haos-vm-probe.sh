@@ -8,8 +8,8 @@ provision=false
 if [[ ${1:-} == --provision ]]; then
   provision=true
   shift
-  test "$#" -eq 7 || {
-    echo "Usage: $0 --provision OVA_XZ kvm CANDIDATE_SHA VERSION ARCHIVED_APP BUNDLE SUPERVISOR_BACKUP" >&2
+  test "$#" -eq 8 || {
+    echo "Usage: $0 --provision OVA_XZ kvm CANDIDATE_SHA VERSION ARCHIVED_APP BUNDLE SUPERVISOR_BACKUP GITHUB_META_JSON" >&2
     exit 2
   }
 elif [[ ${1:-} == --prepared ]]; then
@@ -88,8 +88,7 @@ if $provision; then
   backup_sha=$(sha256sum "$7" | cut -d ' ' -f1)
   printf 'Read-only Supervisor backup SHA-256: %s\n' "$backup_sha"
   image_check=(--image-id "$image_id")
-  public_ips=$(curl -fsS --max-time 20 https://api.github.com/meta |
-    python3 .github/ci/haos-public-ips.py .github/ci/haos-public-dependencies.txt)
+  public_ips=$(python3 .github/ci/haos-public-ips.py .github/ci/haos-public-dependencies.txt < "$8")
   printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2\n' > "$scratch/resolv.conf"
   unit="govee-qa-haos-$$"
   echo 'Provisioning on QEMU user-mode networking with a dependency IP allowlist, no inbound forwards.'
