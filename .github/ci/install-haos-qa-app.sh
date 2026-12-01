@@ -4,6 +4,9 @@ set -o pipefail
 umask 077
 
 candidate=$1
+version=$2
+backup_sha=$3
+image_id=$4
 slug=5f8616cb_govee2mqtt_security_local
 store=https://github.com/micschr0/govee2mqtt
 fixture=/mnt/data/govee-qa-options.json
@@ -56,25 +59,19 @@ docker exec -i homeassistant python3 /config/qa_core_probe.py setup "$port" < "$
   jq -Rce 'select(length > 0)' > /mnt/data/govee-qa-refresh.json
 test -s /mnt/data/govee-qa-refresh.json
 
-engine=$(docker version --format '{{.Server.Version}}')
-test "$engine" = 29.8.2
-docker load -i /dev/disk/by-id/virtio-govee-qa-builder >/dev/null
-docker image inspect "docker:$engine-cli" >/dev/null
-if ! curl -fsSL --max-time 25 -o /dev/null \
-  https://snapshot.debian.org/archive/debian/20261122T000000Z/dists/trixie/InRelease; then
-  echo 'The HAOS guest cannot fetch the pinned Debian InRelease over HTTPS.' >&2
-  getent ahostsv4 snapshot.debian.org >&2 || true
-  exit 1
-fi
-
-if ! ha apps install "$slug" --no-progress --raw-json | ok; then
-  # This is the build stage, before the bridge receives any MQTT settings.
-  docker logs --tail 200 hassio_supervisor 2>&1 |
-    grep -Ei 'build|failed|error|timeout|lookup|no space' |
-    sed -E 's#(https?://[^ ?"]+)\?[^ "]+#\1?[redacted]#g' |
-    grep -viE 'authorization|password|credential' | tail -35 >&2 || true
-  exit 1
-fi
+backup_disk=/dev/disk/by-id/virtio-govee-qa-backup
+test "$(cat "/sys/class/block/$(basename "$(readlink -f "$backup_disk")")/ro")" = 1
+printf '%s  %s\n' "$backup_sha" "$backup_disk" | sha256sum -c
+backup=$(docker exec -i hassio_cli sh -ec '
+  curl --silent --show-error --fail --header "Authorization: Bearer $SUPERVISOR_TOKEN" \
+    --form "file=@-;filename=govee-qa-candidate.tar" http://supervisor/backups/new/upload
+' < "$backup_disk" | jq -er 'select(.result == "ok") | .data.slug | select(test("^[a-f0-9]{8}$"))')
+ha backups restore "$backup" --app "$slug" --homeassistant=false --no-progress --raw-json | ok
+image="5f8616cb/amd64-addon-govee2mqtt_security_local:$version"
+test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image_id"
+api "addons/$slug/info" | jq -e --arg version "$version" --arg slug "$slug" '
+  .result == "ok" and (.data | .slug == $slug and .version == $version and .state == "stopped")
+' >/dev/null
+printf 'Supervisor restored the candidate with the verified runner image %s.\n' "$image_id"
 jq -c '{boot:"auto",options:(.mqtt_host = "127.0.0.1" | .scan = "127.0.0.1")}' "$fixture" |
   api "addons/$slug/options" --data-binary @- | ok
-echo 'Supervisor installed and configured the candidate; no app start was requested.'

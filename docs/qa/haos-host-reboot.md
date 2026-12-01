@@ -11,11 +11,14 @@ From the resulting harness commit use the launch commands below with
 `branch="stable/qa-h60c1-supervisor/reboot-$CANDIDATE_SHA-$sha"`. The
 workflow checks both SHAs, reads the candidate from `stable/h60c1-palettes`,
 and transfers the verified Git bundle to HAOS through its private guest agent.
-Supervisor installs the source from the private mirror under the regular
-Store ID. The guest uses no forwarded ports or LAN bridge. Its temporary
-user-mode network permits only the reviewed public dependency addresses,
-the published GitHub Packages and Git IPv4 endpoints, and public DNS. The runner
-checks that QEMU cannot connect to host loopback.
+Supervisor builds and verifies the source app on the disposable runner under
+the regular Store ID, then exports an app-only backup with that image.
+The HAOS guest reads the backup from a read-only virtual disk, checks its
+SHA-256 and restores the app through Supervisor. The installed image ID must
+match the verified runner image. The guest uses no forwarded ports or LAN
+bridge. Its temporary user-mode network permits only the reviewed public
+dependency addresses, the published GitHub Packages and Git IPv4 endpoints,
+and public DNS. The runner checks that QEMU cannot connect to host loopback.
 After provisioning, the guest powers off cleanly and the same disk boots
 without a virtual NIC. The verifier then requests and observes a second
 kernel boot. It compares the app options, both markers and source identity

@@ -4,12 +4,17 @@ umask 077
 cd "$(dirname "$0")/../.."
 
 discovery=false
+candidate_backup=false
 if [[ $# == 3 && $1 == --public-discovery && $2 =~ ^[0-9a-f]{40}$ &&
       $3 =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ ]]; then
   discovery=true
-elif [[ $# != 5 || $1 == --public-discovery ]]; then
+elif [[ $# == 5 && $1 == --candidate-backup && $2 == /* &&
+        $3 =~ ^[0-9a-f]{40}$ && $4 =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ && $5 == /* ]]; then
+  candidate_backup=true
+elif [[ $# != 5 || $1 == --public-discovery || $1 == --candidate-backup ]]; then
   echo "Usage: $0 LOCAL_ABSOLUTE_REPO BASE_SHA BASE_VERSION CANDIDATE_SHA CANDIDATE_VERSION" >&2
   echo "       $0 --public-discovery CANDIDATE_SHA CANDIDATE_VERSION" >&2
+  echo "       $0 --candidate-backup VERIFIED_MIRROR_DIR CANDIDATE_SHA VERSION BACKUP_PATH" >&2
   exit 2
 fi
 
@@ -56,6 +61,8 @@ fi
 printf 'Supervisor harness SHA: %s\n' "$(git rev-parse HEAD)"
 if $discovery; then
   printf 'Public discovery candidate SHA/version: %s %s\n' "$2" "$3"
+elif $candidate_backup; then
+  printf 'Backup source SHA/version: %s %s\n' "$3" "$4"
 else
   printf 'Baseline SHA/version: %s %s\nCandidate SHA/version: %s %s\n' "$2" "$3" "$4" "$5"
   bash .github/ci/prepare-store-mirror.sh "$scratch/source" "$@"
@@ -149,6 +156,44 @@ if ! retry 55 core_http_ready "$core_port"; then
   exit 1
 fi
 echo 'Core onboarding API ready.'
+
+if $candidate_backup; then
+  # shellcheck source=.github/ci/supervisor-api.sh
+  source .github/ci/supervisor-api.sh
+  docker cp "$2/qa-store.git" "$lab:/mnt/supervisor/"
+  docker exec "$lab" git --git-dir=/mnt/supervisor/qa-store.git update-ref refs/heads/main "$3"
+  register_regular_store
+  assert_regular_store "$3" "$4" false
+  timeout 720 docker exec "$lab" ha apps install "$regular_app_id" --no-progress --raw-json |
+    jq -e 'if .result == "ok" then true else error(.message) end' >/dev/null
+  assert_regular_store "$3" "$4" true
+
+  image="$regular_store_id/amd64-addon-govee2mqtt_security_local:$4"
+  image_id=$(docker exec "$lab" docker image inspect --format '{{.Id}}' "$image")
+  test "$(docker exec "$lab" docker image inspect --format \
+    '{{.Os}}/{{.Architecture}} {{index .Config.Labels "io.hass.type"}} {{index .Config.Labels "io.hass.arch"}} {{index .Config.Labels "io.hass.version"}}' \
+    "$image")" = "linux/amd64 app amd64 $4"
+  metadata=$(timeout 60 docker exec "$lab" docker run --rm --network none \
+    --entrypoint /bin/sh "$image" -ec '
+      test "$(/app/govee --version)" = "govee $1"
+      /app/govee --help >/dev/null
+      dpkg --compare-versions "$(dpkg-query -W -f="\${Version}" zlib1g)" ge "1:1.3.dfsg+really1.3.1-1+deb13u1"
+      sha256sum /app/SOURCE.json /app/BUILD-INPUT-SHA256SUMS | cut -d " " -f1
+    ' sh "$4")
+  expected=$(cd "$2/after-package/govee2mqtt_security_local" &&
+    sha256sum SOURCE.json SHA256SUMS | cut -d ' ' -f1)
+  test "$metadata" = "$expected"
+  echo "Verified runner image: $image ($image_id)"
+
+  # A source-app backup includes the locally built image and original Store configuration.
+  backup=$(timeout 180 docker exec "$lab" ha backups new --name govee-qa-candidate \
+    --app "$regular_app_id" --raw-json --no-progress |
+    jq -er 'select(.result == "ok") | .data.slug | select(test("^[a-f0-9]{8}$"))')
+  api_timeout=120 api "backups/$backup/download" --fail > "$5"
+  test -s "$5"
+  printf '%s\n' "$image_id" > "$5.image-id"
+  exit
+fi
 
 if $discovery; then
   # shellcheck source=.github/ci/supervisor-api.sh

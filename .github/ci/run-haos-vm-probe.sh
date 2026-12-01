@@ -9,7 +9,7 @@ if [[ ${1:-} == --provision ]]; then
   provision=true
   shift
   test "$#" -eq 7 || {
-    echo "Usage: $0 --provision OVA_XZ kvm CANDIDATE_SHA VERSION ARCHIVED_APP BUNDLE BUILDER_TAR" >&2
+    echo "Usage: $0 --provision OVA_XZ kvm CANDIDATE_SHA VERSION ARCHIVED_APP BUNDLE SUPERVISOR_BACKUP" >&2
     exit 2
   }
 elif [[ ${1:-} == --prepared ]]; then
@@ -80,8 +80,14 @@ vm=(-machine q35 -accel "$accel" -cpu "$cpu" -smp 2 -m 4096
   -chardev "socket,id=ga,path=$scratch/ga.sock,server=on,wait=off"
   -device "virtserialport,chardev=ga,name=org.qemu.guest_agent.0")
 
+image_check=()
 if $provision; then
   test "$accel" = kvm
+  image_id=$(<"$7.image-id")
+  test "$(( $(stat -c '%s' "$7") % 512 ))" -eq 0
+  backup_sha=$(sha256sum "$7" | cut -d ' ' -f1)
+  printf 'Read-only Supervisor backup SHA-256: %s\n' "$backup_sha"
+  image_check=(--image-id "$image_id")
   public_ips=$(curl -fsS --max-time 20 https://api.github.com/meta |
     python3 .github/ci/haos-public-ips.py .github/ci/haos-public-dependencies.txt)
   printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2\n' > "$scratch/resolv.conf"
@@ -98,11 +104,12 @@ if $provision; then
       echo "Egress guard denies host loopback."
       exec qemu-system-x86_64 "$@"
     ' bash "${vm[@]}" -netdev user,id=qa-egress,ipv6=off \
-      -drive "if=none,id=qa-builder,format=raw,readonly=on,file=$7" \
-      -device "virtio-blk-pci,drive=qa-builder,serial=govee-qa-builder" \
+      -drive "if=none,id=qa-backup,format=raw,readonly=on,file=$7" \
+      -device "virtio-blk-pci,drive=qa-backup,serial=govee-qa-backup" \
       -device virtio-net-pci,netdev=qa-egress,romfile= &
   pid=$!
-  timeout --kill-after=20s 37m python3 .github/ci/provision-haos-qa.py "$scratch/ga.sock" "$6" "$3"
+  timeout --kill-after=20s 37m python3 .github/ci/provision-haos-qa.py \
+    "$scratch/ga.sock" "$6" "$3" "$4" "$backup_sha" "$image_id"
   timeout 480 bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 2; done' bash "$pid"
   wait "$pid"
   pid=
@@ -114,7 +121,8 @@ echo "Starting the HAOS guest with $accel, no NIC and no forwarded ports."
 "${qemu[@]}" "${vm[@]}" -nic none &
 pid=$!
 if $prepared || $provision; then
-  timeout 15m python3 .github/ci/check-haos-app-reboot.py "$scratch/ga.sock" "$3" "$4" "$5"
+  timeout 15m python3 .github/ci/check-haos-app-reboot.py \
+    "$scratch/ga.sock" "$3" "$4" "$5" "${image_check[@]}"
 else
   timeout "$((boot_timeout * 2 + 60))" \
     python3 .github/ci/probe_haos_reboot.py "$scratch/ga.sock" "$boot_timeout"

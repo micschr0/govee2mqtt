@@ -61,11 +61,10 @@ jobs:
               791f4df9cd8af6e998be9f193fcb59d67c57efa0 2026.11.26 "$candidate" "$version"
             git --git-dir="$RUNNER_TEMP/qa-store/qa-store.git" bundle create \
               "$RUNNER_TEMP/qa-store.bundle" refs/heads/candidate
-            builder=docker:29.8.2-cli
-            docker pull --platform linux/amd64 "$builder@sha256:35cfcf893c20f2931f4909151b5407aaaeab711277de7ce8b8f521f095d54c32"
-            docker tag "$builder@sha256:35cfcf893c20f2931f4909151b5407aaaeab711277de7ce8b8f521f095d54c32" "$builder"
-            docker save -o "$RUNNER_TEMP/qa-builder.tar" "$builder"
+            backup="$RUNNER_TEMP/qa-candidate.tar"
+            bash .github/ci/run-store-supervisor.sh --candidate-backup \
+              "$RUNNER_TEMP/qa-store" "$candidate" "$version" "$backup"
             bash .github/ci/run-haos-vm-probe.sh --provision "$archive" kvm \
               "$candidate" "$version" "$RUNNER_TEMP/qa-store/after-package/govee2mqtt_security_local" \
-              "$RUNNER_TEMP/qa-store.bundle" "$RUNNER_TEMP/qa-builder.tar"
+              "$RUNNER_TEMP/qa-store.bundle" "$backup"
           fi

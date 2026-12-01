@@ -43,7 +43,8 @@ printf '%s' "$options" | sha256sum | cut -d ' ' -f1
 test "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$app")" = no
 image=$(docker inspect --format '{{.Image}}' "$app")
 test "$(docker image inspect --format \
-  '{{.Os}}/{{.Architecture}} {{index .Config.Labels "io.hass.version"}}' "$image")" = "linux/amd64 $2"
+  '{{.Os}}/{{.Architecture}} {{index .Config.Labels "io.hass.type"}} {{index .Config.Labels "io.hass.arch"}} {{index .Config.Labels "io.hass.version"}}' \
+  "$image")" = "linux/amd64 app amd64 $2"
 printf '%s\n' "$image"
 test "$(docker exec "$app" /app/govee --version)" = "govee $2"
 test "$(docker exec "$app" sha256sum /app/SOURCE.json | cut -d ' ' -f1)" = "$3"
@@ -106,9 +107,12 @@ def main():
     parser.add_argument("candidate")
     parser.add_argument("version")
     parser.add_argument("archived_app", type=Path)
+    parser.add_argument("--image-id", help="expected immutable ID from the runner build")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.candidate):
         parser.error("Expected a complete candidate SHA")
+    if args.image_id is not None and not re.fullmatch(r"sha256:[a-f0-9]{64}", args.image_id):
+        parser.error("Expected a complete SHA-256 image ID")
     metadata = args.archived_app / "SOURCE.json"
     if json.loads(metadata.read_text())["version"] != args.version:
         parser.error("Archived SOURCE.json does not match the candidate version")
@@ -118,6 +122,8 @@ def main():
     before, machine = wait_for_boot(args.socket)
     mqtt = wait_for_runtime(args.socket, args.version)
     snapshot = guest_shell(args.socket, SNAPSHOT, args.candidate, args.version, *hashes, timeout=25)
+    if args.image_id is not None and snapshot[1] != args.image_id:
+        raise RuntimeError("The installed image does not match the verified runner build")
     guest_shell(args.socket,
                 "docker exec --detach homeassistant python3 /config/qa_core_probe.py lamp 27")
     entities = guest_shell(args.socket, CORE_ENTITIES, "69", timeout=120)

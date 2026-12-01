@@ -1,6 +1,5 @@
-"""Install the reviewed source on a disposable HAOS guest over its private agent."""
+"""Restore the verified candidate on a disposable HAOS guest over its private agent."""
 
-import json
 from pathlib import Path
 import sys
 import time
@@ -45,7 +44,7 @@ wanted Mosquitto "$broker" 7.1.3
 '''
 
 
-def main(socket, bundle, candidate):
+def main(socket, bundle, candidate, version, backup_sha, image_id):
     boot, _ = wait_for_boot(socket, timeout=240)
     print(f"HAOS provision boot ID: {boot}; installing the pinned Supervisor image.", flush=True)
     guest_shell(socket, "systemctl start docker", timeout=90)
@@ -79,8 +78,9 @@ def main(socket, bundle, candidate):
     ]
     for source, target in files:
         copy_to_guest(socket, source, target)
-    print("Installing the exact candidate from the private Store mirror.", flush=True)
-    print(*guest_shell(socket, "/bin/sh /mnt/data/govee-qa-install.sh \"$1\"", candidate, timeout=1200),
+    print("Restoring the exact runner-built candidate under the private Store ID.", flush=True)
+    print(*guest_shell(socket, '/bin/sh /mnt/data/govee-qa-install.sh "$@"',
+                       candidate, version, backup_sha, image_id, timeout=360),
           sep="\n", flush=True)
     print("Preparing the two markers on the installed guest.", flush=True)
     # This start is setup only; the verification boot and reboot never request app start.
