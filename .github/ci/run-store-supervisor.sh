@@ -41,8 +41,9 @@ cleanup() {
       timeout 12 docker exec "$lab" docker ps -a \
         --format '{{.Names}} {{.Image}} {{.Status}}' || true
     fi
-    timeout 20 docker stop --timeout 10 "$lab" >/dev/null || true
-    if ! timeout 20 docker rm --force --volumes "$lab" >/dev/null; then
+    # Let systemd stop the nested Docker daemon before removing its volumes.
+    timeout 45 docker stop --timeout 30 "$lab" >/dev/null || true
+    if ! timeout 120 docker rm --force --volumes "$lab" >/dev/null; then
       echo "Could not remove the disposable lab container $lab." >&2
       status=1
     fi
@@ -192,6 +193,7 @@ if $candidate_backup; then
   api_timeout=120 api "backups/$backup/download" --fail > "$5"
   test -s "$5"
   printf '%s\n' "$image_id" > "$5.image-id"
+  echo 'Exported the candidate-only Supervisor backup.'
   exit
 fi
 
