@@ -16,12 +16,14 @@ for host in Path(sys.argv[1]).read_text().splitlines():
         addresses.add(str(ip))
 if not addresses:
     raise SystemExit("Empty dependency allowlist")
-# The runner and guest resolvers can select different GitHub registry endpoints.
-packages = [ipaddress.ip_network(cidr) for cidr in json.loads(sys.stdin.read())["packages"]]
-for network in packages:
-    if network.version != 4:
-        continue
-    if not network.is_global or network.is_multicast or network.prefixlen < 24:
-        raise SystemExit("Unexpected public GitHub Packages IPv4 range")
-    addresses.add(str(network))
+# The runner and guest resolvers can select different GitHub endpoints.
+github = json.loads(sys.stdin.read())
+for service, minimum_prefix in (("packages", 24), ("git", 20)):
+    for cidr in github[service]:
+        network = ipaddress.ip_network(cidr)
+        if network.version != 4:
+            continue
+        if not network.is_global or network.is_multicast or network.prefixlen < minimum_prefix:
+            raise SystemExit(f"Unexpected public GitHub {service} IPv4 range")
+        addresses.add(str(network))
 print(" ".join(sorted(addresses)))

@@ -14,7 +14,7 @@ and transfers the verified Git bundle to HAOS through its private guest agent.
 Supervisor installs the source from the private mirror under the regular
 Store ID. The guest uses no forwarded ports or LAN bridge. Its temporary
 user-mode network permits only the reviewed public dependency addresses,
-the published GitHub Packages IPv4 endpoints and public DNS. The runner
+the published GitHub Packages and Git IPv4 endpoints, and public DNS. The runner
 checks that QEMU cannot connect to host loopback.
 After provisioning, the guest powers off cleanly and the same disk boots
 without a virtual NIC. The verifier then requests and observes a second
