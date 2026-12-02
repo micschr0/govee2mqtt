@@ -33,6 +33,11 @@ Run CLI commands from that directory so the relative `assets/` path resolves.
 HTTP remains disabled without explicit configuration; running `--help` starts no
 services. Historical issue links and third-party attribution remain unchanged.
 
+From the same directory, run `cargo test --locked cache::sqlite_compatibility_tests`
+to check cache behavior with synthetic data and temporary files. When the cloud
+cache file is corrupt, the application leaves it intact and uses an in-memory
+cache: it fetches on a miss and reuses the result under the usual expiration rules.
+
 Run `mise run runtime` on a disposable Linux runner with Python 3, OpenSSL, GNU
 `timeout` and free UDP ports 4001–4003. It checks launcher failures, the Rust
 cloud refresh worker over three outage/recovery cycles, and the bridge process
