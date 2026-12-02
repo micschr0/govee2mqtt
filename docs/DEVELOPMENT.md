@@ -56,11 +56,6 @@ unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run ru
 For an already built binary, `python3 scripts/verify-runtime.py <binary>` runs
 only the process checks. The proxy observes requests it receives, not all egress.
 
-For contributions, report the smallest reproducible case, then add a regression
-test at the affected layer where practical. Include the tested revision,
-commands, outcomes and limits in the PR. For real devices use the separate
-[manual acceptance handoff](qa/manual-acceptance.md).
-
 After changing package inputs, from the repository root:
 
 ```sh
@@ -80,3 +75,37 @@ non-release `verification` profile (dev, debug info off, incremental off).
 See [release and rollback](RELEASE.md) for approval and candidate evidence.
 Image and fixture checks do not replace an isolated Supervisor upgrade or device
 acceptance; see the [security matrix](security/TEST-MATRIX.md).
+
+## Contribution checks
+
+For a bug fix, report the smallest failing input or command and the expected
+and observed behavior. When practical, add a regression test at the layer
+that failed and show it fails before the fix and passes after it.
+
+Choose checks based on what could break and the consequences of failure. For
+example, run `cargo test --locked <test-name>` from the application tree for
+one Rust regression, or `python3 -m unittest discover -s tests -p test_launcher.py -v`
+from the root for launcher behavior. Broaden to `mise run verify` for changes
+that affect multiple layers. Add `mise run runtime` when the change could affect
+startup, MQTT, LAN or cloud recovery. Cover representative success, failure and
+recovery cases where relevant. Use the Rust CI coverage summary to find risky
+untested paths; there is no percentage target. For trivial, reversible docs-only
+changes, check the text, links and any changed commands; no regression test is needed.
+
+Use synthetic accounts, fixtures and disposable storage for automated tests.
+Keep real devices and live cloud credentials out of those tests. If automation
+is impractical, explain why and record the manual setup and inputs, expected
+and observed results, and what the evidence still leaves uncertain.
+Report a prepared check as pending until it runs. For real device observations,
+use the separate [manual acceptance handoff](qa/manual-acceptance.md) and record
+the owner's confirmation separately from automated results.
+
+## Writing and review
+
+Write commits and PRs in English. Describe the problem and outcome, and include
+the tested commit SHA, exact commands, actual results and material limitations
+in the PR. For Super Board contributions, follow the installed writing standard
+at `.claude/skills/super-board/references/writing-standard.md`.
+
+After review and applicable checks pass, use the [documented merge gate](ci-cd.md)
+with the reviewed PR head. Release approval remains separate.
