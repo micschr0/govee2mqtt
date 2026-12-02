@@ -1,17 +1,17 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:best-practices", ":semanticCommits"],
+  "enabledManagers": ["cargo", "github-actions"],
   "prCreation": "immediate",
   "rebaseWhen": "auto",
   "labels": ["dependencies"],
-  "dependencyDashboard": true,
+  "dependencyDashboard": { "enabled": true },
+  "automerge": false,
   "platformAutomerge": false,
   "timezone": "Europe/Berlin",
   "cargo": {
     "rangeStrategy": "update-lockfile",
-    "managerFilePatterns": [
-      "^govee2mqtt_security_local/local-source/Cargo\\.toml$"
-    ]
+    "includePaths": ["govee2mqtt_security_local/local-source/Cargo.toml"]
   },
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
@@ -60,12 +60,13 @@
       "automerge": false
     },
     {
-      "description": "Docker base images / digests OFF bis zur Abnahme: Dockerfile/addon Digests sind Teil der gepinnten Abnahme- und HA-Store-Basis; UMSCHALT NACH ABNAHME (WB-16/WB-08): diese Regel entfernen",
-      "matchManagers": ["dockerfile", "docker-compose"],
+      "description": "Update only action and reusable workflow references in GitHub Actions",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["!action", "!workflow"],
       "enabled": false
     },
     {
-      "description": "rust-toolchain-Action (dtolnay) OFF bis zur Abnahme: schützt den Rust-1.99.1-Pin in rust.yml; UMSCHALT NACH ABNAHME (WB-16/WB-08): diese Regel entfernen",
+      "description": "Update the Rust setup action alongside the manually pinned toolchain",
       "matchManagers": ["github-actions"],
       "matchPackageNames": ["dtolnay/rust-toolchain"],
       "enabled": false
