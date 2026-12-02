@@ -20,9 +20,12 @@ import urllib.request
 
 IP = "127.0.0.1"
 ID = "00:00:00:00:00:00:00:01"
+DISCOVERY_LAMP = (IP, ID, "H6072")
+DISCOVERY_PREFIX = "homeassistant"
+VERSION_TOPIC = "homeassistant/sensor/global-version/config"
 CONFIG_TOPIC = "homeassistant/light/gv2mqtt-0000000000000001/config"
 DISCOVERY_IDENTITIES = {
-    "homeassistant/sensor/global-version/config": ("global-version", ["gv2mqtt"]),
+    VERSION_TOPIC: ("global-version", ["gv2mqtt"]),
     "homeassistant/button/global-purge_caches/config": ("global-purge_caches", ["gv2mqtt"]),
     "homeassistant/sensor/sensor-0000000000000001-gv2mqtt-status/config": (
         "sensor-0000000000000001-gv2mqtt-status", ["gv2mqtt-0000000000000001"]),
@@ -70,20 +73,24 @@ def udp(port, address=IP):
     return sock
 
 
+def lamp_data(address, device, sku):
+    scan = {"device": device, "sku": sku, "ip": address}
+    for key in ("bleVersionHard", "bleVersionSoft", "wifiVersionHard", "wifiVersionSoft"):
+        scan[key] = "1"
+    state = {"onOff": 1, "brightness": 27, "color": {"r": 0, "g": 0, "b": 0},
+             "colorTemInKelvin": 3000}
+    return scan, state
+
+
 @contextmanager
-def fixtures(proxy_mode, devices=((IP, ID, "H6072"),)):
+def fixtures(proxy_mode, devices=(DISCOVERY_LAMP,)):
     with udp(4001) as scans, socket.create_server((IP, 0)) as proxy, ExitStack() as stack:
         stop = threading.Event()
         requests, cloud = Queue(), Queue()
         lamps = {}
         for address, device, sku in devices:
             sock = stack.enter_context(udp(4003, address))
-            scan_data = {"device": device, "sku": sku, "ip": address}
-            for key in ("bleVersionHard", "bleVersionSoft", "wifiVersionHard", "wifiVersionSoft"):
-                scan_data[key] = "1"
-            state = {"onOff": 1, "brightness": 27, "color": {"r": 0, "g": 0, "b": 0},
-                     "colorTemInKelvin": 3000}
-            lamps[sock] = (scan_data, state)
+            lamps[sock] = lamp_data(address, device, sku)
 
         def lamp():
             while not stop.is_set():
@@ -212,19 +219,21 @@ def verify_http_bind_errors(binary):
                     process.kill()
 
 
-def record_publish(packet, configs):
+def record_publish(header, packet, configs):
+    check(not header & 0x07, "expected a non-retained QoS 0 publication")
     size = int.from_bytes(packet[:2], "big")
     topic, payload = packet[2:2+size].decode(), packet[2+size:]
-    if topic.startswith("homeassistant/") and topic.endswith("/config"):
-        config = json.loads(payload)
-        check(configs.setdefault(topic, config) == config,
+    if topic.startswith(f"{DISCOVERY_PREFIX}/") and topic.endswith("/config"):
+        check(configs.setdefault(topic, payload) == payload,
               f"inconsistent discovery configuration for {topic}")
     return topic, payload
 
 
 def mqtt_connect(conn, stream):
     conn.settimeout(TIMEOUT)
-    check(receive(stream)[0] == 1, "broker fixture did not see MQTT CONNECT")
+    kind, packet = receive(stream)
+    check(kind == 1 and packet.startswith(b"\x00\x04MQTT\x04"),
+          "broker fixture did not see MQTT 3.1.1 CONNECT")
     conn.sendall(b"\x20\x02\x00\x00")  # No existing MQTT session.
 
 
@@ -253,17 +262,26 @@ def read_discovery(conn, stream, *, missing=(), replays=()):
         elif kind == 3:
             if header & 0x06:
                 pos = 2 + int.from_bytes(packet[:2], "big")
-                check(header == 0x33 and not packet[pos+2:],
+                topic = packet[2:pos].decode()
+                check(header == 0x33 and not packet[pos+2:]
+                      and topic.startswith(f"{DISCOVERY_PREFIX}/scene/") and topic.endswith("/config"),
                       "scene cleanup must be an empty retained QoS 1 publish")
-                removed.add(packet[2:pos].decode())
+                removed.add(topic)
                 conn.sendall(b"\x40\x02" + packet[pos:pos+2])
             else:
-                check(not header & 1, "unexpected retained publication from bridge")
-                topic, payload = record_publish(packet, configs)
+                topic, payload = record_publish(header, packet, configs)
                 if topic == "gv2mqtt/availability" and payload == b"online":
                     check(not missing, f"MQTT connection missing SUBSCRIBE for {sorted(missing)!r}")
                     return configs, removed
     raise AssertionError("bridge did not announce discovery online")
+
+
+def discovery_identities(configs):
+    identities = {}
+    for topic, payload in configs.items():
+        config = json.loads(payload)
+        identities[topic] = (config["unique_id"], config["device"]["identifiers"])
+    return identities
 
 
 def exchange(conn, requests, *, brightness=42, cloud=None):
@@ -276,7 +294,7 @@ def exchange(conn, requests, *, brightness=42, cloud=None):
             conn, stream, missing=[b"homeassistant/status", b"gv2mqtt/light/+/command"],
         )
         check(not removed and CONFIG_TOPIC in configs, "missing ordinary light or unexpected cleanup")
-        config = configs[CONFIG_TOPIC]
+        config = json.loads(configs[CONFIG_TOPIC])
         check(not config["effect"], "unexpected online scenes in fixture")
         for message, command in [
             ({"state": "OFF"}, {"cmd": "turn", "data": {"value": 0}}),
@@ -291,25 +309,34 @@ def exchange(conn, requests, *, brightness=42, cloud=None):
             check(requests.get(timeout=5) == (IP, command), f"incorrect LAN encoding for {message!r}")
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            kind, packet = receive(stream)
-            if kind == 3:
-                topic, payload = record_publish(packet, configs)
+            header, packet = receive(stream, flags=True)
+            if header >> 4 == 3:
+                topic, payload = record_publish(header, packet, configs)
                 if topic == config["state_topic"]:
                     state = json.loads(payload)
                     if state.get("brightness") == brightness and state.get("color_temp") == 250:
                         break
         else:
             raise AssertionError("bridge did not publish the LAN fixture's updated status")
-        identities = {topic: (config["unique_id"], config["device"]["identifiers"])
-                      for topic, config in configs.items()}
+        identities = discovery_identities(configs)
+        check(len({unique_id for unique_id, _ in identities.values()}) == len(identities),
+              f"duplicate MQTT discovery unique IDs: {identities!r}")
         check(identities == DISCOVERY_IDENTITIES, f"unexpected MQTT discovery identities: {identities!r}")
         return configs
 
 
-def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False,
+@contextmanager
+def bridge_fixture():
+    with tempfile.TemporaryDirectory() as tmp, socket.create_server((IP, 0)) as broker:
+        (Path(tmp) / "govee2mqtt-cache.sqlite").touch(mode=0o600)  # Valid empty SQLite database.
+        broker.settimeout(TIMEOUT)
+        yield Path(tmp), broker
+
+
+def bridge(binary, tmp, broker, *, proxy_mode=None, http=False, blank_key=False, reconnect=False,
            invalid_palette_options=False):
-    with fixtures(proxy_mode) as (requests, cloud, proxy), tempfile.TemporaryDirectory() as tmp, \
-            socket.create_server((IP, 0)) as broker, tempfile.TemporaryFile() as logs:
+    with fixtures(proxy_mode) as (requests, cloud, proxy), tempfile.TemporaryFile() as logs, \
+            ExitStack() as connections:
         env = {"GOVEE_CACHE_DIR": tmp, "HTTPS_PROXY": proxy, "NO_PROXY": IP,
                "GOVEE_MQTT_HOST": IP, "GOVEE_MQTT_PORT": str(broker.getsockname()[1])}
         if invalid_palette_options:
@@ -320,7 +347,6 @@ def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False
             journal_before = b'["homeassistant/scene/gv2mqtt-h60c1-palette-0000000000000001-evening/config"]\n'
             journal.write_bytes(journal_before)
         legacy_cache = Path(tmp) / "govee2mqtt-cache.sqlite"
-        legacy_cache.touch(mode=0o600)  # SQLite accepts an empty database file.
         cache = legacy_cache.with_name("govee2mqtt-cache-v2.sqlite")
         if proxy_mode:
             env["GOVEE_API_KEY"] = SECRET
@@ -333,30 +359,29 @@ def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False
             with socket.create_server((IP, 0)) as reservation:
                 http_port = reservation.getsockname()[1]
             args += ["--http-bind", f"{IP}:{http_port}"]
-            (Path(tmp) / "assets").symlink_to(ASSETS)
-        broker.settimeout(TIMEOUT)
+            (tmp / "assets").symlink_to(ASSETS)
         with subprocess.Popen(args, cwd=tmp, env=env,
                               stdout=logs, stderr=subprocess.STDOUT) as process:
             try:
                 conn, _ = broker.accept()
-                with conn:
-                    identity = exchange(conn, requests, cloud=cloud if proxy_mode else None)
-                    if http:
-                        assert_http(process.pid, http_port)
-                    else:
-                        check(not listeners(process.pid), "unexpected default TCP listener")
-                    if reconnect:
-                        conn.shutdown(socket.SHUT_RDWR)
+                # Keep the last connection open until the process exits, to avoid a stray reconnect.
+                connections.enter_context(conn)
+                configs = exchange(conn, requests, cloud=cloud if proxy_mode else None)
+                if http:
+                    assert_http(process.pid, http_port)
+                else:
+                    check(not listeners(process.pid), "unexpected default TCP listener")
                 if reconnect:
+                    conn.shutdown(socket.SHUT_RDWR)
                     try:
                         conn, _ = broker.accept()
                     except TimeoutError as err:
                         raise AssertionError("bridge did not reconnect after MQTT TCP shutdown") from err
-                    with conn:
-                        # A different brightness rules out pre-disconnect state as readback.
-                        check(exchange(conn, requests, brightness=63) == identity,
-                               "MQTT discovery changed after TCP reconnect")
-                        check(process.poll() is None, "bridge exited during MQTT reconnect")
+                    connections.enter_context(conn)
+                    # A different brightness rules out pre-disconnect state as readback.
+                    check(exchange(conn, requests, brightness=63) == configs,
+                          "MQTT discovery changed after TCP reconnect")
+                    check(process.poll() is None, "bridge exited during MQTT reconnect")
                 if not proxy_mode:
                     check(cloud.empty(), "cloud request without opt-in")
                 if invalid_palette_options:
@@ -385,7 +410,40 @@ def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False
                 else:
                     check(not any(cache.parent.glob(f"{cache.name}*")),
                           "bridge created a cache without cloud opt-in")
-            return identity
+            return configs
+
+
+def verify_discovery_restarts(binary):
+    observed = []
+    with bridge_fixture() as fixture:
+        for restart in range(4):
+            http = restart == 3
+            configs = bridge(binary, *fixture, reconnect=restart == 0, http=http, blank_key=http,
+                             invalid_palette_options=restart == 1)
+            if restart == 0:
+                initial = configs
+            check(configs == initial, f"MQTT discovery payloads changed after restart {restart}")
+            observed.append({
+                "restart": restart,
+                "http": "loopback" if http else "disabled",
+                "cloud_key": "blank" if http else "unset",
+                "identities": discovery_identities(configs),
+            })
+    scan, state = lamp_data(*DISCOVERY_LAMP)
+    evidence = {
+        "bridge_version": json.loads(initial[VERSION_TOPIC])["device"]["sw_version"],
+        "broker": "verify-runtime.py MQTT 3.1.1 fixture; no session persistence",
+        "home_assistant": "not exercised",
+        "discovery_prefix": DISCOVERY_PREFIX,
+        "lan_fixture": {"scan": scan, "initial_state": state},
+        "expected_identities": DISCOVERY_IDENTITIES,
+        "observed_starts": observed,
+        "non_retained_qos0_payloads_identical_at_each_start": {
+            topic: payload.decode() for topic, payload in initial.items()
+        },
+    }
+    print("MQTT_DISCOVERY_EVIDENCE", json.dumps(evidence, sort_keys=True))
+    return initial
 
 
 def verify_palettes(binary):
@@ -412,8 +470,9 @@ def verify_palettes(binary):
     def wait_for_scenes(conn, stream, expected=(), removed=(), *, replays=(), subscribe=False):
         subscriptions = [b"gv2mqtt/light/+/palettes/+/command"] if subscribe else []
         configs, cleanup = read_discovery(conn, stream, missing=subscriptions, replays=replays)
+        configs = {topic: json.loads(payload) for topic, payload in configs.items()}
         scenes = {topic: config for topic, config in configs.items()
-                  if topic.startswith("homeassistant/scene/")}
+                  if topic.startswith(f"{DISCOVERY_PREFIX}/scene/")}
         check(scenes.keys() == set(expected), f"unexpected palette discovery: {scenes!r}")
         check(cleanup == set(removed), f"unexpected palette cleanup topics: {cleanup!r}")
         return scenes
@@ -635,15 +694,14 @@ def main():
     verify_http_bind_errors(binary)
     verify_mqtt_tls(binary)
     print("PASS: HTTP bind errors and MQTT TLS fixture")
-    expected = bridge(binary, reconnect=True)
-    for restart in range(3):
-        check(bridge(binary, blank_key=restart == 2, http=restart == 2,
-                     invalid_palette_options=restart == 1) == expected,
-              "MQTT discovery changed after restart")
+    expected = verify_discovery_restarts(binary)
     print("PASS: MQTT reconnect and five discovery configurations across three restarts; "
           "invalid palette options preserve the discovery journal")
+    print("PASS: HTTP disabled with MQTT ready on initial start and after restart; explicit loopback only")
     for failure in ["503", "disconnect", "stall"]:
-        check(bridge(binary, proxy_mode=failure) == expected, "MQTT discovery changed on cloud failure")
+        with bridge_fixture() as fixture:
+            check(bridge(binary, *fixture, proxy_mode=failure) == expected,
+                  "MQTT discovery changed on cloud failure")
     print("PASS: LAN commands/readback, MQTT TCP reconnect with fresh subscriptions, "
           "five stable discovery configs across three bridge restarts, HTTP opt-in and port conflict, "
           "cloud 503, disconnect and unanswered CONNECT, corrupt cache preserved, MQTT TLS without fallback")

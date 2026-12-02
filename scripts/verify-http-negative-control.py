@@ -67,7 +67,8 @@ def run_harness_case(kind, binary):
     spec = importlib.util.spec_from_file_location("verify_runtime", HARNESS)
     harness = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(harness)
-    harness.bridge(binary, **CASES[kind])
+    with harness.bridge_fixture() as fixture:
+        harness.bridge(binary, *fixture, **CASES[kind])
     print(f"PASS: {kind}")
 
 
