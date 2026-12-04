@@ -47,13 +47,67 @@ stable_feed_matches() {
       >/dev/null
 }
 quiet() { "$@" >/dev/null 2>&1 || fail; }
-cleanup() {
-  local result=$?
-  if [[ -n $lab ]]; then
-    timeout --kill-after=5 20 docker --context default rm --force --volumes "$lab" \
-      >/dev/null 2>&1 || { echo 'FAIL stage=remove-owned-lab' >&2; result=1; }
+
+launcher_path=/tmp/qa_supervisor_run
+stage_launcher() {
+  # docker cp does not write into the running container's tmpfs view.
+  timeout --kill-after=5 8 docker --context default exec -i "$lab" tee "$launcher_path" <"$1" >/dev/null &&
+    lab_exec 8 test -s "$launcher_path" && lab_exec 8 bash -n "$launcher_path"
+}
+
+boot_diagnostics() {
+  local launcher name state network ip http
+  # Only emit fixed states or numeric exit codes; the launcher log stays private.
+  # shellcheck disable=SC2016
+  launcher=$(lab_exec 5 bash -c '
+    if read -r status </tmp/qa-supervisor.exit && [[ $status =~ ^[0-9]{1,3}$ ]]; then
+      printf "exited:%s" "$status"
+    elif read -r pid </tmp/qa-supervisor.pid && [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid"; then
+      printf "running"
+    else
+      printf "unobserved"
+    fi
+  ' 2>/dev/null) || launcher=unavailable
+  [[ $launcher =~ ^(running|unobserved|unavailable|exited:[0-9]{1,3})$ ]] || launcher=unavailable
+  printf 'boot_launcher=%s\n' "$launcher" >&2
+  for name in hassio_supervisor hassio_cli; do
+    state=$(inner 5 container inspect --format '{{.State.Status}} {{.State.Running}} {{.State.ExitCode}}' "$name" 2>/dev/null) || state=unavailable
+    [[ $state =~ ^(created|running|paused|restarting|removing|exited|dead)\ (true|false)\ [0-9]+$ ]] || state=unavailable
+    printf 'boot_container=%s state=%s\n' "$name" "$state" >&2
+  done
+  # Probe only the pinned Supervisor's reserved address on the private hassio network.
+  network=$(inner 5 network inspect --format '{{.Id}}' hassio 2>/dev/null) || network=
+  ip=$(inner 5 container inspect --format '{{with index .NetworkSettings.Networks "hassio"}}{{.NetworkID}} {{.IPAddress}}{{end}}' hassio_supervisor 2>/dev/null) || ip=
+  http=unavailable
+  if [[ $network =~ ^[0-9a-f]{64}$ && $ip == "$network 172.30.32.2" ]]; then
+    http=$(lab_exec 5 curl --disable --noproxy '*' -s --max-time 3 -o /dev/null \
+      -w '%{http_code}' http://172.30.32.2/supervisor/ping 2>/dev/null) || http=unavailable
+    [[ $http =~ ^[1-5][0-9]{2}$ ]] || http=unavailable
   fi
-  rm -rf -- "$scratch"
+  printf 'boot_api_ping_http=%s\n' "$http" >&2
+}
+
+cleanup() {
+  local result=$? removal=0
+  trap - ERR
+  if [[ -n $lab ]]; then
+    if (( result != 0 )) && [[ $stage == supervisor-launcher-start || $stage == supervisor-cli-readiness || $stage == supervisor-runtime-identity ]]; then
+      boot_diagnostics || true
+    fi
+    { timeout --kill-after=5 20 docker --context default rm --force --volumes "$lab"; } \
+      >/dev/null 2>&1 || removal=$?
+    case $removal in
+      0) ;;
+      124) echo 'cleanup=timeout operation=remove-owned-lab' >&2 ;;
+      137) echo 'cleanup=killed operation=remove-owned-lab exit=137' >&2 ;;
+      *) printf 'cleanup=failed operation=remove-owned-lab exit=%s\n' "$removal" >&2 ;;
+    esac
+    if (( result == 0 )); then result=$removal; fi
+  fi
+  if ! rm -rf -- "$scratch" >/dev/null 2>&1; then
+    echo 'cleanup=failed operation=remove-scratch' >&2
+    if (( result == 0 )); then result=1; fi
+  fi
   exit "$result"
 }
 trap cleanup EXIT
@@ -142,7 +196,7 @@ quiet inner 180 pull --platform linux/amd64 "$python_base"
 quiet lab_exec 12 bash -ec 'expected=$1; source /etc/supervisor_scripts/common
   test "$SUPERVISOR_VERSION" = "$expected"' bash "$supervisor_version"
 
-stage=boot-supervisor
+stage="supervisor-launcher-setup"
 quiet lab_exec 8 mkdir -p /mnt/supervisor/apps/local
 quiet d cp "$index" "$lab:/mnt/supervisor/"
 quiet d cp "$scratch/apps/." "$lab:/mnt/supervisor/apps/local"
@@ -166,11 +220,19 @@ path.write_text(source.replace(anchor, anchor + "".join(
     f"        -e {key}={value} \\" + "\n" for key, value in env.items()
 )))
 PY
-quiet bash -n "$scratch/supervisor_run"
-quiet d cp "$scratch/supervisor_run" "$lab:/tmp/qa_supervisor_run"
-quiet d exec --detach "$lab" bash -c 'bash /tmp/qa_supervisor_run >/tmp/qa-supervisor-boot.log 2>&1'
+quiet stage_launcher "$scratch/supervisor_run"
+echo 'supervisor_launcher_checked=live'
+stage="supervisor-launcher-start"
+# shellcheck disable=SC2016
+quiet timeout --kill-after=5 8 docker --context default exec --detach "$lab" bash -c '
+  printf "%s\n" "$$" >/tmp/qa-supervisor.pid || exit
+  bash "$1" >/tmp/qa-supervisor-boot.log 2>&1
+  printf "%s\n" "$?" >/tmp/qa-supervisor.exit
+' bash "$launcher_path"
+stage="supervisor-cli-readiness"
 ha_matches() { ha 8 "${@:2}" | jq -e --arg version "$1" '.result == "ok" and .data.version == $version'; }
 retry 65 ha_matches "$supervisor_version" supervisor info || fail
+stage="supervisor-runtime-identity"
 assert_image hassio_supervisor "$supervisor" "$supervisor_digest"
 [[ $(inner 8 inspect --format '{{.AppArmorProfile}}' hassio_supervisor) == hassio-supervisor ]] || fail
 
