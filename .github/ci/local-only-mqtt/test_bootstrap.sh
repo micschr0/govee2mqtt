@@ -149,3 +149,24 @@ echo 'PASS: boot diagnostics emit only fixed states, exit codes and a scoped HTT
   done
 )
 echo 'PASS: broker checks the selected manifest, platform and running state'
+
+# The store pin is declared by the sourced run.sh.
+# shellcheck disable=SC2154
+(
+  # shellcheck disable=SC2329
+  inner() {
+    test "$*" = '10 exec hassio_supervisor git -C /data/apps/core rev-parse HEAD' || return 99
+    printf '%s\n' "$apps_sha"
+    printf 'synthetic-private-git-error\n' >&2
+    return "$git_status"
+  }
+  git_status=42
+  result=0
+  output=$(check_store_revision 2>&1) || result=$?
+  test "$result" = 1
+  test "$output" = 'FAIL stage=store-revision'
+  git_status=0
+  output=$(check_store_revision 2>&1)
+  test -z "$output"
+)
+echo 'PASS: store revision requires both command success and the pinned SHA'

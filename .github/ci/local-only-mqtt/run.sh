@@ -37,6 +37,12 @@ app_state() {
   ha 8 apps info "$1" | jq -e --arg state "$2" \
     '.result == "ok" and .data.state == $state' >/dev/null
 }
+check_store_revision() {
+  local revision
+  stage="store-revision"
+  revision=$(inner 10 exec hassio_supervisor git -C /data/apps/core rev-parse HEAD 2>/dev/null) || fail
+  [[ $revision == "$apps_sha" ]] || fail
+}
 broker_installed_manifest() {
   stage="broker-installed-manifest"
   # A tag can point to an index; compare the selected platform manifest.
@@ -281,8 +287,7 @@ store_ready() {
     any(.data.addons[]; .slug == "local_mqtt_need_probe")'
 }
 retry 18 store_ready || fail
-stage="store-revision"
-[[ $(inner 10 exec hassio_supervisor git -C /data/apps/core rev-parse HEAD 2>/dev/null) == "$apps_sha" ]] || fail
+check_store_revision
 stage="broker-install"
 quiet ha_ok 180 apps install core_mosquitto --no-progress
 broker_installed_manifest
