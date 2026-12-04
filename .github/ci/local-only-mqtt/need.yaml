@@ -1,0 +1,10 @@
+name: MQTT permission control
+version: "0.1.0"
+slug: mqtt_need_probe
+description: Disposable Supervisor MQTT permission control
+arch: [amd64]
+startup: services
+boot: manual
+init: false
+host_network: true
+services: [mqtt:need]

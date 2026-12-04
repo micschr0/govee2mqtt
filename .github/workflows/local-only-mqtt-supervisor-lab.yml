@@ -1,0 +1,23 @@
+name: Local-only MQTT Supervisor lab
+
+on:
+  push:
+    branches: [stable/local-only-mqtt-supervisor-lab]
+
+permissions:
+  contents: read
+
+jobs:
+  permissions-and-routing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the disposable native lab
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'lab_fixture_sha=%s\n' "$GITHUB_SHA"
+          bash .github/ci/local-only-mqtt/run.sh --approved-disposable

@@ -1,0 +1,11 @@
+name: MQTT permission probe
+version: "0.1.0"
+slug: mqtt_api_probe
+description: Disposable Supervisor MQTT permission probe
+arch: [amd64]
+startup: services
+boot: manual
+init: false
+host_network: true
+services: [mqtt:need]
+hassio_api: true
