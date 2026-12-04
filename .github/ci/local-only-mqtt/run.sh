@@ -37,6 +37,32 @@ app_state() {
   ha 8 apps info "$1" | jq -e --arg state "$2" \
     '.result == "ok" and .data.state == $state' >/dev/null
 }
+broker_installed_manifest() {
+  stage="broker-installed-manifest"
+  # A tag can point to an index; compare the selected platform manifest.
+  { inner 8 image inspect --platform linux/amd64 \
+      --format '{{json .Os}} {{json .Architecture}} {{json .Descriptor}}' "$broker" |
+    jq -es --arg digest "$broker_digest" '
+      length == 3 and .[0] == "linux" and .[1] == "amd64" and .[2].digest == $digest'; } \
+    >/dev/null 2>&1 || fail
+  printf 'broker_installed_manifest=%s platform=linux/amd64\n' "$broker_digest"
+}
+broker_running_manifest() {
+  stage="broker-running-manifest"
+  { inner 8 container inspect --format '{{json .State.Running}} {{json .ImageManifestDescriptor}}' "$broker_app" |
+    jq -es --arg digest "$broker_digest" '
+      length == 2 and .[0] == true and (.[1] |
+        .digest == $digest and .platform.os == "linux" and .platform.architecture == "amd64")'; } \
+    >/dev/null 2>&1 || fail
+  printf 'broker_running_manifest=%s platform=linux/amd64\n' "$broker_digest"
+}
+start_provider() {
+  stage="broker-start"
+  quiet ha_ok 60 apps start core_mosquitto --no-progress
+  stage="broker-state"
+  retry 8 app_state core_mosquitto started || fail
+  broker_running_manifest
+}
 profile_loaded() {
   lab_exec 8 grep -Fxq 'hassio-supervisor (enforce)' /sys/kernel/security/apparmor/profiles
 }
@@ -247,7 +273,7 @@ core_ready() {
 retry 72 core_ready || fail
 assert_image homeassistant "$core" "$core_digest"
 
-stage=install-official-mosquitto
+stage="store-readiness"
 store_ready() {
   ha 8 store apps | jq -e '.result == "ok" and
     any(.data.addons[]; .slug == "core_mosquitto" and .version_latest == "7.1.3") and
@@ -255,18 +281,17 @@ store_ready() {
     any(.data.addons[]; .slug == "local_mqtt_need_probe")'
 }
 retry 18 store_ready || fail
-[[ $(inner 10 exec hassio_supervisor git -C /data/apps/core rev-parse HEAD) == "$apps_sha" ]] || fail
+stage="store-revision"
+[[ $(inner 10 exec hassio_supervisor git -C /data/apps/core rev-parse HEAD 2>/dev/null) == "$apps_sha" ]] || fail
+stage="broker-install"
 quiet ha_ok 180 apps install core_mosquitto --no-progress
-broker_image_id=$(inner 8 image inspect --format '{{.Id}}' "$broker@$broker_digest")
-[[ $broker_image_id =~ ^sha256:[0-9a-f]{64}$ &&
-   $(inner 8 image inspect --format '{{.Id}}' "$broker") == "$broker_image_id" ]] || fail
-quiet ha_ok 60 apps start core_mosquitto --no-progress
-retry 8 app_state core_mosquitto started || fail
-assert_image "$broker_app" "$broker" "$broker_digest"
-ha 8 apps info core_mosquitto | jq -e '.result == "ok" and (.data |
+broker_installed_manifest
+start_provider
+stage="broker-stock-options"
+{ ha 8 apps info core_mosquitto | jq -e '.result == "ok" and (.data |
   .version == "7.1.3" and .state == "started" and .host_network == false and
   .options.logins == [] and .options.customize.active == false and
-  .options.require_certificate == false)' >/dev/null
+  .options.require_certificate == false)'; } >/dev/null 2>&1 || fail
 echo 'provider_setup version=7.1.3 stock_options=true host_network=false'
 
 stage=install-probes
@@ -350,16 +375,14 @@ stop_provider() {
   probe "$api_probe" stopped
 }
 
-start_provider() {
+restart_provider() {
+  start_provider
   stage=provider-restarted
-  quiet ha_ok 60 apps start core_mosquitto --no-progress
-  retry 8 app_state core_mosquitto started || fail
-  assert_image "$broker_app" "$broker" "$broker_digest"
   retry 15 probe "$api_probe" observe || { probe "$api_probe" observe || true; fail; }
 }
 
 stop_provider
-start_provider
+restart_provider
 second=$(observe_and_check_route)
 if [[ $first == "$second" ]]; then
   dial "$second"
@@ -373,7 +396,7 @@ if [[ $first == "$second" ]]; then
   quiet inner 30 run --detach --pull never --network hassio --name qa-idle-participant \
     --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
     "$python_base" python -I -c 'import time; time.sleep(3600)'
-  start_provider
+  restart_provider
   second=$(observe_and_check_route)
 fi
 address_changed=false
@@ -397,7 +420,7 @@ stage=post-dial-cross-check
 stage=final-image-identity
 assert_image hassio_supervisor "$supervisor" "$supervisor_digest"
 assert_image homeassistant "$core" "$core_digest"
-assert_image "$broker_app" "$broker" "$broker_digest"
+broker_running_manifest
 summary='permission_matrix=true stopped_no_dial=true authenticated_direct_ipv4=true restart=true'
 if ! $address_changed; then
   printf 'INCONCLUSIVE %s address_change=false\n' "$summary"

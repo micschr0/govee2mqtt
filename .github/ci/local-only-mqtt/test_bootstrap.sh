@@ -106,3 +106,46 @@ echo 'PASS: cleanup distinguishes timeout and failure without replacing a primar
   test "${output##*$'\n'}" = boot_api_ping_http=unavailable
 )
 echo 'PASS: boot diagnostics emit only fixed states, exit codes and a scoped HTTP status'
+
+# The broker pins are declared by the sourced run.sh.
+# shellcheck disable=SC2154
+(
+  index=sha256:f126117ec9499f6b872f746255d68a7b44398ac1181dae47cc5ef39d2ffefcc1
+  # shellcheck disable=SC2329
+  inner() {
+    case "$*" in
+      "8 image inspect --format {{.Id}} $broker") printf '%s\n' "$index" ;;
+      "8 image inspect --format {{.Id}} $broker@$broker_digest") printf '%s\n' "$broker_digest" ;;
+      "8 image inspect --platform linux/amd64 --format {{json .Os}} {{json .Architecture}} {{json .Descriptor}} $broker")
+        printf '%s\n' "$installed" ;;
+      "8 container inspect --format {{json .State.Running}} {{json .ImageManifestDescriptor}} $broker_app")
+        printf '%s\n' "$running" ;;
+      *) return 99 ;;
+    esac
+  }
+  # The old ID comparison rejected the same image when the tag resolved to the index.
+  pinned_id=$(inner 8 image inspect --format '{{.Id}}' "$broker@$broker_digest")
+  test "$pinned_id" = "$broker_digest"
+  test "$(inner 8 image inspect --format '{{.Id}}' "$broker")" != "$pinned_id"
+  installed="\"linux\" \"amd64\" {\"digest\":\"$broker_digest\"}"
+  test "$(broker_installed_manifest)" = "broker_installed_manifest=$broker_digest platform=linux/amd64"
+  for installed in "\"linux\" \"amd64\" {\"digest\":\"$index\"}" '"linux" "amd64" null' \
+    "\"linux\" \"arm64\" {\"digest\":\"$broker_digest\"}"; do
+    result=0
+    output=$(broker_installed_manifest 2>&1) || result=$?
+    test "$result" = 1
+    test "$output" = 'FAIL stage=broker-installed-manifest'
+  done
+
+  descriptor="{\"digest\":\"$broker_digest\",\"platform\":{\"os\":\"linux\",\"architecture\":\"amd64\"}}"
+  running="true $descriptor"
+  test "$(broker_running_manifest)" = "broker_running_manifest=$broker_digest platform=linux/amd64"
+  for running in "true ${descriptor/"$broker_digest"/"$index"}" 'true null' \
+    "true ${descriptor/amd64/arm64}" "true ${descriptor/linux/windows}" "false $descriptor"; do
+    result=0
+    output=$(broker_running_manifest 2>&1) || result=$?
+    test "$result" = 1
+    test "$output" = 'FAIL stage=broker-running-manifest'
+  done
+)
+echo 'PASS: broker checks the selected manifest, platform and running state'
