@@ -38,10 +38,43 @@ the current base before merging. A local gate pass does not replace the
   RUSTSEC-2026-0555); there is no fixed version. Replacing the date/time APIs
   with a different library and testing persisted data compatibility is separate
   from a dependency update. The audit warnings remain visible.
-- Renovate owns Cargo and GitHub Actions version updates; automerge is disabled.
-- Update Docker base images and the pinned Rust toolchain manually.
-- After reviewing a Cargo update, regenerate add-on metadata before rerunning CI.
 
 Store updates must keep sources, manifests, versions and checksums consistent.
 All checks and build contexts use the same authoritative application sources.
 Local commands and provenance: [development](DEVELOPMENT.md).
+
+## Dependency update ownership
+
+| Ecosystem | Owner | Scope |
+| --- | --- | --- |
+| Cargo | Renovate | Application `govee2mqtt_security_local/local-source/Cargo.toml` and `Cargo.lock` only. Excludes the vendored SQLite manifest and exact `=` version pinning. |
+| GitHub Actions | Renovate | Action and reusable workflow references pinned to full commit SHAs. Excludes the Rust setup action and versioned inputs such as the mise binary. |
+| Docker images | Maintainers | Manual only: Dockerfiles, Compose, the dev container and workflow image pins, including Renovate's own image. |
+| Rust toolchain | Maintainers | Manual only: keep the Rust setup action, CI toolchain and Docker builder aligned. |
+
+Renovate is the only scheduled dependency updater in this repository. All
+updates, including lockfile maintenance and vulnerability fixes, require manual
+review and merge. For Cargo updates, regenerate add-on metadata before rerunning
+CI.
+
+The workflow's `GITHUB_TOKEN` has `contents: read` for checkout. The Renovate
+GitHub App must be installed for this repository and grant write access to
+Contents (branches), Pull requests, Issues (Dependency Dashboard and labels),
+Workflows (Actions updates), and Commit statuses. The workflow scopes the
+installation token to `micschr0/govee2mqtt` and skips Renovate if either App
+secret is missing.
+
+To check the policy locally, use the Renovate version pinned in
+[`renovate.yml`](../.github/workflows/renovate.yml) and run at the root of a
+credential-free copy of the repository:
+
+```shell
+renovate-config-validator --strict --no-global renovate.json
+renovate-config-validator --strict renovate.json
+LOG_LEVEL=debug renovate --platform=local --dry-run=extract
+```
+
+The workflow also loads `renovate.json` as global configuration, which the
+second validator command checks. Expect one Cargo manifest with its sibling
+lockfile and the GitHub Actions workflows. Extraction also reports workflow
+images and tool version inputs; the policy disables updates to those entries.

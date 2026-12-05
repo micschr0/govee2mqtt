@@ -554,12 +554,72 @@ mod sqlite_compatibility_tests {
         .await
         .unwrap();
         assert_eq!(result, "recovered");
+    }
 
-        drop(cache);
-        let corrupt = b"not a database";
-        std::fs::write(&path.0, corrupt).unwrap();
-        assert!(open_cache(&path.0).is_err());
-        assert_eq!(std::fs::read(&path.0).unwrap(), corrupt);
+    #[tokio::test]
+    async fn corrupt_disk_cache_fetches_and_reuses_value_in_memory() {
+        const CHILD: &str = "GOVEE_TEST_CORRUPT_CACHE_DIR";
+        const FILE_NAME: &str = "govee2mqtt-cache-v2.sqlite";
+        const CORRUPT: &[u8] = b"not a database";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            use std::io::Write;
+            #[cfg(unix)]
+            use std::os::unix::fs::OpenOptionsExt;
+
+            let path = cache_file_name().unwrap();
+            assert_eq!(path, PathBuf::from(dir).join(FILE_NAME));
+            let mut fixture = std::fs::OpenOptions::new();
+            fixture.create_new(true).write(true);
+            #[cfg(unix)]
+            fixture.mode(0o600);
+            fixture.open(&path).unwrap().write_all(CORRUPT).unwrap();
+
+            let error = open_cache(&path).err().expect("malformed fixture opened");
+            let sqlite_error = error
+                .downcast_ref::<sqlite_cache::rusqlite::Error>()
+                .unwrap();
+            assert_eq!(
+                sqlite_error.sqlite_error_code(),
+                Some(sqlite_cache::rusqlite::ErrorCode::NotADatabase)
+            );
+
+            let fetched = cache_get(TEST_OPTIONS, async {
+                Ok(CacheComputeResult::Value("fetched fixture".to_string()))
+            })
+            .await
+            .unwrap();
+            assert_eq!(fetched, "fetched fixture");
+            let cached: String = cache_get(TEST_OPTIONS, async {
+                panic!("in-memory fallback did not retain the fetched value")
+            })
+            .await
+            .unwrap();
+            assert_eq!(cached, "fetched fixture");
+            return;
+        }
+
+        // A separate test process keeps the cache path and lazy statics isolated.
+        let test_binary = std::env::current_exe().unwrap();
+        let dir = TestCachePath::new();
+        std::fs::create_dir(&dir.0).unwrap();
+        let output = std::process::Command::new(test_binary)
+            .args([
+                "--exact",
+                "cache::sqlite_compatibility_tests::corrupt_disk_cache_fetches_and_reuses_value_in_memory",
+            ])
+            .env(CHILD, &dir.0)
+            .env("GOVEE_CACHE_DIR", &dir.0)
+            .output();
+        let contents = std::fs::read(dir.0.join(FILE_NAME));
+        std::fs::remove_dir_all(&dir.0).unwrap();
+        let output = output.unwrap();
+        assert!(
+            output.status.success(),
+            "isolated corrupt-cache test failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(contents.unwrap(), CORRUPT);
     }
 
     #[test]
