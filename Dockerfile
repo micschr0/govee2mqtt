@@ -1,10 +1,10 @@
 # Ordinary builds compile the same authoritative add-on sources.
-FROM rust:1.100.0-trixie@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 AS source-builder
+FROM rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS source-builder
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
     && printf '%s\n' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261122T000000Z trixie main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261122T000000Z trixie-updates main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261122T000000Z trixie-security main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z trixie main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z trixie-updates main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261204T000000Z trixie-security main' \
         > /etc/apt/sources.list \
     && apt-get -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends cmake pkg-config \
@@ -20,7 +20,7 @@ RUN GOVEE_CI_TAG="$(cat ../SOURCE_TAG)" cargo build --locked --profile "$CARGO_P
 
 RUN useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin govee && mkdir /data
 
-FROM gcr.io/distroless/cc-debian13:latest@sha256:809d04afa1be033c441f76bb0051878c342fb76d0ea236bc6dc94b655fa0fbd6
+FROM gcr.io/distroless/cc-debian13:latest@sha256:e8343d4a7da8bb210df0c3ea29de38bbadbba6c773bed0cd8bde506fca3a5c44
 
 # Import from builder.
 COPY --from=source-builder /etc/passwd /etc/passwd

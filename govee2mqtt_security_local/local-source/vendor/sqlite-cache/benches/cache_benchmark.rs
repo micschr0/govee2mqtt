@@ -5,10 +5,7 @@ use std::{
 
 use criterion::{criterion_group, criterion_main, Bencher, Criterion};
 use data_encoding::BASE64;
-use rand::{
-    prelude::{SliceRandom, ThreadRng},
-    thread_rng, RngCore,
-};
+use rand::{prelude::IndexedRandom, rng, rngs::ThreadRng, Rng};
 use rusqlite::Connection;
 use sqlite_cache::{Cache, CacheConfig};
 
@@ -25,7 +22,7 @@ fn gen_pairs(rng: &mut ThreadRng, size: usize) -> Vec<(String, Vec<u8>)> {
 }
 
 fn bench_get_mt(b: &mut Bencher, size: usize, num_threads: usize) {
-    let mut rng = thread_rng();
+    let mut rng = rng();
     let cache = Cache::new(
         CacheConfig::default(),
         Connection::open_in_memory().unwrap(),
@@ -46,7 +43,7 @@ fn bench_get_mt(b: &mut Bencher, size: usize, num_threads: usize) {
                 let pairs = pairs.clone();
                 let topic = topic.clone();
                 std::thread::spawn(move || {
-                    let mut rng = thread_rng();
+                    let mut rng = rand::rng();
                     for _ in 0..n {
                         let (k, v) = pairs.choose(&mut rng).unwrap();
                         let got_value = topic.get(k).unwrap().unwrap();
@@ -67,7 +64,7 @@ fn bench_get(b: &mut Bencher, size: usize) {
 }
 
 fn bench_set_mt(b: &mut Bencher, size: usize, num_threads: usize) {
-    let mut rng = thread_rng();
+    let mut rng = rng();
     let cache = Cache::new(
         CacheConfig::default(),
         Connection::open_in_memory().unwrap(),
@@ -85,7 +82,7 @@ fn bench_set_mt(b: &mut Bencher, size: usize, num_threads: usize) {
                 let pairs = pairs.clone();
                 let topic = topic.clone();
                 std::thread::spawn(move || {
-                    let mut rng = thread_rng();
+                    let mut rng = rand::rng();
                     for _ in 0..n {
                         let (k, v) = pairs.choose(&mut rng).unwrap();
                         topic.set(k, v, Duration::from_secs(3600)).unwrap();

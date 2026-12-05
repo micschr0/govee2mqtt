@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use rand::{thread_rng, Rng};
 use rusqlite::Connection;
 
 use crate::{Cache, CacheConfig};
@@ -88,7 +87,7 @@ async fn test_gc() {
     assert!(&topic.get("hello").unwrap().unwrap().data[..] == b"world");
 
     for _ in 0..20 {
-        if thread_rng().gen_bool(0.5) {
+        if rand::random_bool(0.5) {
             assert!(&topic.get("hello").unwrap().unwrap().data[..] == b"world");
         } else {
             topic
