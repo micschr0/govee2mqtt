@@ -293,11 +293,19 @@ def exchange(conn, requests, *, brightness=42, cloud=None):
         return configs
 
 
-def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False):
+def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False,
+           invalid_palette_options=False):
     with fixtures(proxy_mode) as (requests, cloud, proxy), tempfile.TemporaryDirectory() as tmp, \
             socket.create_server((IP, 0)) as broker, tempfile.TemporaryFile() as logs:
         env = {"GOVEE_CACHE_DIR": tmp, "HTTPS_PROXY": proxy, "NO_PROXY": IP,
                "GOVEE_MQTT_HOST": IP, "GOVEE_MQTT_PORT": str(broker.getsockname()[1])}
+        if invalid_palette_options:
+            options = Path(tmp) / "options.json"
+            options.write_text("[]")
+            env["GOVEE_H60C1_PALETTE_OPTIONS"] = str(options)
+            journal = Path(tmp) / "h60c1-palette-discovery.json"
+            journal_before = b'["homeassistant/scene/gv2mqtt-h60c1-palette-0000000000000001-evening/config"]\n'
+            journal.write_bytes(journal_before)
         legacy_cache = Path(tmp) / "govee2mqtt-cache.sqlite"
         legacy_cache.touch(mode=0o600)  # SQLite accepts an empty database file.
         cache = legacy_cache.with_name("govee2mqtt-cache-v2.sqlite")
@@ -338,6 +346,8 @@ def bridge(binary, proxy_mode=None, http=False, blank_key=False, reconnect=False
                         check(process.poll() is None, "bridge exited during MQTT reconnect")
                 if not proxy_mode:
                     check(cloud.empty(), "cloud request without opt-in")
+                if invalid_palette_options:
+                    check(journal.read_bytes() == journal_before, "invalid options changed the discovery journal")
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -619,9 +629,11 @@ def main():
     print("PASS: HTTP bind errors and MQTT TLS fixture")
     expected = bridge(binary, reconnect=True)
     for restart in range(3):
-        check(bridge(binary, blank_key=restart == 2, http=restart == 2) == expected,
+        check(bridge(binary, blank_key=restart == 2, http=restart == 2,
+                     invalid_palette_options=restart == 1) == expected,
               "MQTT discovery changed after restart")
-    print("PASS: MQTT reconnect and five discovery configurations across three restarts")
+    print("PASS: MQTT reconnect and five discovery configurations across three restarts; "
+          "invalid palette options preserve the discovery journal")
     for failure in ["503", "disconnect", "stall"]:
         check(bridge(binary, proxy_mode=failure) == expected, "MQTT discovery changed on cloud failure")
     print("PASS: LAN commands/readback, MQTT TCP reconnect with fresh subscriptions, "
