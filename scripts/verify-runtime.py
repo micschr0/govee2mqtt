@@ -170,14 +170,27 @@ def assert_http(pid, port):
           "bridge did not bind HTTP exclusively to the selected loopback address")
 
 
-def verify_occupied_http_port(binary):
+def verify_http_bind_errors(binary):
     with tempfile.TemporaryDirectory() as cwd, socket.create_server((IP, 0)) as reserved, \
             socket.create_server((IP, 0)) as broker, tempfile.TemporaryFile() as logs:
+        args = [binary, "serve", "--no-multicast"]
+        env = {"GOVEE_MQTT_HOST": IP, "GOVEE_MQTT_PORT": str(broker.getsockname()[1])}
+        invalid = "not-an-address"
+        for flags, settings, diagnostic in [
+            (["--http-bind", invalid], env, invalid.encode()),
+            ([], {**env, "GOVEE_HTTP_BIND": invalid},
+             b"parsing $GOVEE_HTTP_BIND: invalid socket address syntax"),
+        ]:
+            result = subprocess.run(args + flags, cwd=cwd, env=settings,
+                                    capture_output=True, timeout=5)
+            check(result.returncode > 0 and diagnostic in result.stderr,
+                  f"invalid HTTP bind did not fail at startup: {result.stderr!r}")
+            # A pending TCP connection is detectable even without an MQTT packet.
+            check(not select((broker,), (), (), 0)[0], "invalid HTTP bind reached the MQTT broker")
+
         bind = f"{IP}:{reserved.getsockname()[1]}"
-        env = {"GOVEE_MQTT_HOST": IP, "GOVEE_MQTT_PORT": str(broker.getsockname()[1]),
-               "GOVEE_HTTP_BIND": bind}
         broker.settimeout(5)
-        with subprocess.Popen([binary, "serve", "--no-multicast"], cwd=cwd, env=env,
+        with subprocess.Popen(args, cwd=cwd, env={**env, "GOVEE_HTTP_BIND": bind},
                               stdout=logs, stderr=subprocess.STDOUT) as process:
             try:
                 conn, _ = broker.accept()
@@ -609,12 +622,7 @@ def main():
     parser.add_argument("binary", type=Path)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory() as cwd:
-        invalid = subprocess.run([binary, "serve", "--http-bind", "not-an-address"],
-                                 cwd=cwd, env={}, capture_output=True, timeout=5)
-    check(invalid.returncode != 0 and b"not-an-address" in invalid.stderr,
-          "invalid HTTP bind did not fail at startup")
-    verify_occupied_http_port(binary)
+    verify_http_bind_errors(binary)
     verify_mqtt_tls(binary)
     print("PASS: HTTP bind errors and MQTT TLS fixture")
     expected = bridge(binary, reconnect=True)
