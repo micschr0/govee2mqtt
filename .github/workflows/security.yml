@@ -53,7 +53,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install shellcheck
-        run: sudo apt-get install -y shellcheck
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: shellcheck@0.12.0
+          fallback: none
       - name: Run shellcheck
         run: shellcheck -S warning scripts/*.sh govee2mqtt_security_local/run.sh
 
@@ -67,9 +70,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-audit@0.23.0
+          fallback: none
       # Audit the sole application lockfile.
       - run: cargo audit
         working-directory: govee2mqtt_security_local/local-source
