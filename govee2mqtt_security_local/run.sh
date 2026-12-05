@@ -9,15 +9,17 @@ export GOVEE_H60C1_PALETTE_OPTIONS=/data/options.json
 wait_for_mqtt() {
   local max_attempts=30
   local attempt=1
-  local host port
 
-  bashio::log.info "mqtt_host was not explicitly configured, waiting for the Mosquitto broker Add-on to become available"
+  bashio::log.info "mqtt_host was not explicitly configured, waiting for the Supervisor MQTT service"
 
   while [ $attempt -le $max_attempts ]; do
-    if bashio::services.available mqtt &&
-      host="$(bashio::services mqtt host)" &&
-      port="$(bashio::services mqtt port)" &&
-      timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' bash "$host" "$port" 2>/dev/null; then
+    if [[ -z "$GOVEE_MQTT_HOST" ]] && LOG_FD=2 bashio::services.available mqtt 2>/dev/null; then
+      read_mqtt_service
+    fi
+    # Expand the endpoint arguments in the child shell.
+    # shellcheck disable=SC2016
+    if [[ -n "$GOVEE_MQTT_HOST" ]] &&
+      timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' bash "$GOVEE_MQTT_HOST" "$GOVEE_MQTT_PORT" 2>/dev/null; then
       bashio::log.info "MQTT broker is ready!"
       return 0
     fi
@@ -39,24 +41,43 @@ set_option() {
   fi
 }
 
+read_mqtt_service() {
+  local service ssl
+  # Bashio can log the full service response to LOG_FD at debug level.
+  service="$(LOG_FD=2 bashio::services mqtt 2>/dev/null)" ||
+    bashio::exit.nok "Cannot read the MQTT service configuration; configure mqtt_host and mqtt_tls_ca explicitly for a TLS broker"
+  # Bashio's individual field lookup flattens JSON booleans and strings.
+  ssl="$(jq -c '.ssl' <<< "$service" 2>/dev/null)" ||
+    bashio::exit.nok "Cannot read the MQTT service TLS setting; configure mqtt_host and mqtt_tls_ca explicitly for a TLS broker"
+  case "$ssl" in
+    false) ;;
+    true) bashio::exit.nok "The MQTT service requires TLS; configure mqtt_host and mqtt_tls_ca explicitly" ;;
+    *) bashio::exit.nok "Invalid MQTT service TLS setting; configure mqtt_host and mqtt_tls_ca explicitly for a TLS broker" ;;
+  esac
+
+  if ! GOVEE_MQTT_HOST="$(jq -er '.host | strings | select(length > 0)' <<< "$service" 2>/dev/null)" ||
+     ! GOVEE_MQTT_PORT="$(jq -er '.port | numbers' <<< "$service" 2>/dev/null)" ||
+     ! GOVEE_MQTT_USER="$(jq -r '.username' <<< "$service" 2>/dev/null)" ||
+     ! GOVEE_MQTT_PASSWORD="$(jq -r '.password' <<< "$service" 2>/dev/null)"; then
+    bashio::exit.nok "Cannot read the MQTT service configuration"
+  fi
+  set_option mqtt_port GOVEE_MQTT_PORT
+}
+
 if bashio::config.has_value mqtt_host; then
   set_option mqtt_host GOVEE_MQTT_HOST
+  set_option mqtt_port GOVEE_MQTT_PORT
 else
   if bashio::config.has_value mqtt_tls_ca; then
     bashio::exit.nok "mqtt_tls_ca requires mqtt_host; configure the TLS broker explicitly"
   fi
+  GOVEE_MQTT_HOST=
   if ! wait_for_mqtt; then
     bashio::exit.nok "Mosquitto MQTT broker is not available"
   fi
-  GOVEE_MQTT_HOST="$(bashio::services mqtt host)" &&
-    GOVEE_MQTT_PORT="$(bashio::services mqtt port)" &&
-    GOVEE_MQTT_USER="$(bashio::services mqtt username)" &&
-    GOVEE_MQTT_PASSWORD="$(bashio::services mqtt password)" ||
-    bashio::exit.nok "Cannot read the MQTT service configuration"
   export GOVEE_MQTT_HOST GOVEE_MQTT_PORT GOVEE_MQTT_USER GOVEE_MQTT_PASSWORD
 fi
 
-set_option mqtt_port GOVEE_MQTT_PORT
 set_option mqtt_tls_ca GOVEE_MQTT_TLS_CA
 set_option mqtt_username GOVEE_MQTT_USER
 set_option mqtt_password GOVEE_MQTT_PASSWORD

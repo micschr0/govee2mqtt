@@ -12,22 +12,23 @@ bashio::config() {
     [[ "$1" != "${fail_option:-}" ]] || return 1
     printf '%s' "${!1}"
 }
-bashio::services.available() { [[ "$broker" = available ]]; }
+bashio::services.available() {
+    printf 'service availability\\n' >> "$events"
+    [[ "$broker" = available ]]
+}
 bashio::services() {
-    [[ "$2" != "${fail_service:-}" ]] || return 1
-    case "$2" in
-        host) printf 'broker.fixture';;
-        port) printf '2883';;
-        username) printf 'fixture-account';;
-        password) printf 'supervisor-secret';;
-    esac
+    printf 'service data\\n' >> "$events"
+    printf 'supervisor-secret\\n' >&"${LOG_FD:-1}"
+    [[ "$#" = 1 && -z "${fail_service:-}" ]] || return 1
+    printf '%s' "$service_response"
 }
 bashio::log.info() { printf '%s\\n' "$*"; }
 bashio::log.error() { printf '%s\\n' "$*" >&2; }
 bashio::exit.nok() { printf '%s\\n' "$*" >&2; exit 1; }
 sleep() { :; }
 timeout() {
-    [[ "$broker" = available && "$6" = broker.fixture && "$7" = 2883 ]]
+    printf 'probe %s %s\\n' "$6" "$7" >> "$events"
+    [[ "$6" = broker.fixture && "$7" = "$reachable_port" ]]
 }
 cd() { [[ "$1" = /app ]]; }
 exec() {
@@ -39,21 +40,29 @@ exec() {
 
 class LauncherTest(unittest.TestCase):
     def launch(self, **options):
+        options.setdefault("service_response", json.dumps({
+            "host": "broker.fixture", "port": 2883, "ssl": False,
+            "username": "fixture-account", "password": "supervisor-secret",
+        }))
+        options.setdefault("reachable_port", "2883")
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             stub = root / "bashio.sh"
             stub.write_text(STUB)
             observed = root / "observed.json"
+            events = root / "events"
+            events.touch()
             result = subprocess.run(
                 ["bash", LAUNCHER],
                 env={"PATH": os.environ["PATH"], "BASH_ENV": str(stub),
-                     "observed": str(observed), **options},
+                     "observed": str(observed), "events": str(events), **options},
                 capture_output=True, text=True, timeout=10,
             )
-            return result, json.loads(observed.read_text()) if observed.exists() else {}
+            env = json.loads(observed.read_text()) if observed.exists() else {}
+            return result, env, events.read_text().splitlines()
 
     def test_explicit_options_keep_credentials_out_of_logs(self):
-        result, env = self.launch(
+        result, env, events = self.launch(
             mqtt_host="mqtt.fixture", mqtt_port="1889", mqtt_username="explicit-user",
             mqtt_password="mqtt-secret", govee_email="private-email",
             govee_password="line-one\nline-two", govee_api_key="private-key",
@@ -62,6 +71,7 @@ class LauncherTest(unittest.TestCase):
             scan="192.0.2.10",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(events, [])
         self.assertEqual({key: value for key, value in env.items()
                           if key.startswith("GOVEE_")}, {
             "GOVEE_MQTT_HOST": "mqtt.fixture", "GOVEE_MQTT_PORT": "1889",
@@ -78,39 +88,81 @@ class LauncherTest(unittest.TestCase):
             self.assertNotIn(value, result.stdout + result.stderr)
 
     def test_supervisor_settings_allow_explicit_overrides_and_no_cloud(self):
-        result, env = self.launch(broker="available", mqtt_port="2884")
+        result, env, events = self.launch(
+            broker="available", mqtt_port="2884", reachable_port="2884",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(env["GOVEE_MQTT_HOST"], "broker.fixture")
         self.assertEqual(env["GOVEE_MQTT_PORT"], "2884")
+        self.assertEqual(events, ["service availability", "service data", "probe broker.fixture 2884"])
         self.assertEqual(env["GOVEE_MQTT_PASSWORD"], "supervisor-secret")
         self.assertNotIn("supervisor-secret", result.stdout + result.stderr)
         self.assertNotIn("GOVEE_HTTP_BIND", env)
         self.assertNotIn("GOVEE_API_KEY", env)
         self.assertNotIn("GOVEE_MQTT_TLS_CA", env)
 
+    def test_supervisor_port_is_used_without_override(self):
+        result, env, events = self.launch(broker="available")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env["GOVEE_MQTT_PORT"], "2883")
+        self.assertEqual(events, ["service availability", "service data", "probe broker.fixture 2883"])
+
+    def test_unreachable_override_is_not_replaced_by_the_service_port(self):
+        result, env, events = self.launch(broker="available", mqtt_port="2884")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(env, {})
+        self.assertEqual(events, ["service availability", "service data"] + ["probe broker.fixture 2884"] * 30)
+
     def test_explicit_broker_can_opt_into_tls(self):
-        result, env = self.launch(mqtt_host="broker.fixture", mqtt_tls_ca="/app/config/local CA.pem")
+        result, env, events = self.launch(
+            mqtt_host="broker.fixture", mqtt_tls_ca="/app/config/local CA.pem",
+            broker="available", fail_service="1",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(env["GOVEE_MQTT_HOST"], "broker.fixture")
         self.assertEqual(env["GOVEE_MQTT_TLS_CA"], "/app/config/local CA.pem")
         self.assertNotIn("GOVEE_MQTT_PORT", env)
         self.assertNotIn("GOVEE_MQTT_PASSWORD", env)
+        self.assertEqual(events, [])
 
     def test_tls_without_explicit_host_does_not_use_supervisor_broker(self):
-        result, env = self.launch(broker="available", mqtt_tls_ca="/app/config/ca.pem")
+        result, env, events = self.launch(broker="available", mqtt_tls_ca="/app/config/ca.pem")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(env, {})
         self.assertIn("mqtt_tls_ca requires mqtt_host", result.stderr)
-        self.assertNotIn("waiting for the Mosquitto broker", result.stdout)
+        self.assertEqual(events, [])
+
+    def test_supervisor_tls_requires_an_explicit_host_and_ca(self):
+        result, env, events = self.launch(
+            broker="available",
+            service_response='{"host":"broker.fixture","port":2883,"ssl":true,"password":"supervisor-secret"}',
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(env, {})
+        self.assertEqual(events, ["service availability", "service data"])
+        self.assertIn("requires TLS; configure mqtt_host and mqtt_tls_ca", result.stderr)
+        self.assertNotIn("supervisor-secret", result.stdout + result.stderr)
+
+    def test_invalid_supervisor_tls_setting_stops_before_probe(self):
+        for service in ('{"ssl":"false"}', '{"ssl":null}', '{}', '{"ssl":'):
+            with self.subTest(service=service):
+                result, env, events = self.launch(broker="available", service_response=service)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(env, {})
+                self.assertEqual(events, ["service availability", "service data"])
+                self.assertIn("MQTT service TLS setting", result.stderr)
+                self.assertIn("configure mqtt_host and mqtt_tls_ca", result.stderr)
+                self.assertNotIn("supervisor-secret", result.stdout + result.stderr)
 
     def test_missing_broker_fails_before_starting_bridge(self):
-        result, env = self.launch()
+        result, env, events = self.launch()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(env, {})
         self.assertIn("Mosquitto MQTT broker is not available", result.stderr)
+        self.assertEqual(set(events), {"service availability"})
 
     def test_failed_option_read_stops_without_leaking_credentials(self):
-        result, env = self.launch(
+        result, env, _ = self.launch(
             mqtt_host="mqtt.fixture", mqtt_password="mqtt-secret",
             govee_password="cloud-secret", fail_option="govee_password",
         )
@@ -120,9 +172,10 @@ class LauncherTest(unittest.TestCase):
         self.assertNotIn("mqtt-secret", result.stdout + result.stderr)
         self.assertNotIn("cloud-secret", result.stdout + result.stderr)
 
-    def test_failed_supervisor_credentials_stop_before_starting_bridge(self):
-        result, env = self.launch(broker="available", fail_service="password")
+    def test_failed_service_read_stops_before_probe_or_launch(self):
+        result, env, events = self.launch(broker="available", fail_service="1")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(env, {})
         self.assertIn("Cannot read the MQTT service configuration", result.stderr)
+        self.assertEqual(events, ["service availability", "service data"])
         self.assertNotIn("supervisor-secret", result.stdout + result.stderr)
