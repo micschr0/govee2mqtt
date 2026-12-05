@@ -62,6 +62,10 @@ read_mqtt_service() {
     bashio::exit.nok "Cannot read the MQTT service configuration"
   fi
   set_option mqtt_port GOVEE_MQTT_PORT
+  if [[ ! "$GOVEE_MQTT_PORT" =~ ^[0-9]{1,5}$ ]] ||
+    (( 10#$GOVEE_MQTT_PORT < 1 || 10#$GOVEE_MQTT_PORT > 65535 )); then
+    bashio::exit.nok "MQTT port must be a whole number from 1 to 65535; check mqtt_port or the Supervisor MQTT service"
+  fi
 }
 
 if bashio::config.has_value mqtt_host; then

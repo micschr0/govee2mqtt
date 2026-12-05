@@ -113,6 +113,32 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(env, {})
         self.assertEqual(events, ["service availability", "service data"] + ["probe broker.fixture 2884"] * 30)
 
+    def test_invalid_port_overrides_stop_before_probe_or_launch(self):
+        for port in ("0", "-1", "65536", "18446744073709551617", "1883.5"):
+            with self.subTest(port=port):
+                result, env, events = self.launch(broker="available", mqtt_port=port)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(env, {})
+                self.assertEqual(events, ["service availability", "service data"])
+                self.assertEqual(
+                    result.stderr.strip(),
+                    "MQTT port must be a whole number from 1 to 65535; "
+                    "check mqtt_port or the Supervisor MQTT service",
+                )
+                self.assertNotIn("supervisor-secret", result.stdout + result.stderr)
+
+    def test_port_boundaries_and_leading_zero_use_decimal(self):
+        for port in ("1", "65535", "00089"):
+            with self.subTest(port=port):
+                result, env, events = self.launch(
+                    broker="available", mqtt_port=port, reachable_port=port,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(env["GOVEE_MQTT_PORT"], port)
+                self.assertEqual(
+                    events, ["service availability", "service data", f"probe broker.fixture {port}"],
+                )
+
     def test_explicit_broker_can_opt_into_tls(self):
         result, env, events = self.launch(
             mqtt_host="broker.fixture", mqtt_tls_ca="/app/config/local CA.pem",
