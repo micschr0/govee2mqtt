@@ -24,7 +24,7 @@ the current base before merging. A local gate pass does not replace the
 
 ## Update rules
 
-- Rust toolchain and store builder are aligned on 1.100.0.
+- Rust toolchain and both container builders are aligned on 1.100.1.
 - Rust CI pins mise separately. The project uses mise only to run tasks, so it
   does not declare tool versions in `mise.toml` or need a `mise.lock`.
 - Actions are pinned to commit SHAs.

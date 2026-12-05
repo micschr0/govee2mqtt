@@ -1,16 +1,12 @@
 # Build the authoritative sources inside the Home Assistant context.
 # No published govee image and no precompiled host binary are inputs.
-ARG BUILD_ARCH
-FROM ghcr.io/home-assistant/amd64-base-debian:trixie@sha256:a2a09d3983b771953c53a3a8c871f2c1d6d28bcf0ebaab09bc0eb80ffa5f4041 AS runtime-amd64
-FROM ghcr.io/home-assistant/aarch64-base-debian:trixie@sha256:3f64e58a4169792bdb28ae0a587cc26030a242e95ac3b76fe8f35a28fee7072d AS runtime-aarch64
-
 # Runs on TARGET platform: native builder or already configured QEMU.
-FROM rust:1.100.0-trixie@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 AS source-builder
+FROM rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS source-builder
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
     && printf '%s\n' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261122T000000Z trixie main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261122T000000Z trixie-updates main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261122T000000Z trixie-security main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z trixie main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z trixie-updates main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261204T000000Z trixie-security main' \
         > /etc/apt/sources.list \
     && apt-get -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends cmake pkg-config \
@@ -24,14 +20,15 @@ WORKDIR /context/local-source
 RUN GOVEE_CI_TAG="$(cat ../SOURCE_TAG)" cargo build --locked --profile "$CARGO_PROFILE" --bin govee \
     && cp "target/$CARGO_PROFILE/govee" /context/govee
 
-FROM runtime-${BUILD_ARCH}
+# The signed Home Assistant index contains both supported target architectures.
+FROM ghcr.io/home-assistant/base-debian:trixie-2026.11.1@sha256:a7e1db1748f4b3c2d5c01d680f5f85ab32bfd3a0d320d1a9647e6a74e049ed9e
 ARG BUILD_ARCH
 ARG BUILD_VERSION
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
     && printf '%s\n' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261122T000000Z trixie main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261122T000000Z trixie-updates main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261122T000000Z trixie-security main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z trixie main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z trixie-updates main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261204T000000Z trixie-security main' \
         > /etc/apt/sources.list \
     && apt-get -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libssl3t64 zlib1g \

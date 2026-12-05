@@ -4,11 +4,11 @@
     "amd64": "linux/amd64"
   },
   "baseline": "9b10da79bc1f184a181b3d008f68d6996d9a807a",
-  "content_id": "1d439debac0a9d646ed226dccd596efb12aea7a80e2686a762c7ff7f94b668da",
+  "content_id": "07e17a071ab46d7e090e3b165c59f69f9ea40242ab6eed77e0f6736b1c4eee92",
   "input_sha256": {
     "CHANGELOG.md": "90792f024430f61eaf45251faea81c8f446f6931bb74c575a760f998a8b249ae",
     "DOCS.md": "9ef6db4004b39ad8416a95d1d70d708a762776300b2d4331e573bc849044b6a9",
-    "Dockerfile": "9acd86c846a0926e3ec4bcdb5b086d121acd32dd009d089bd3a0728e1350cfcc",
+    "Dockerfile": "405ac9351e87aae09373cf89d5a86cd35739bbe27c9460a40d761296c5ffedb0",
     "LICENSE.md": "4de4c4c0d2ae466d36143a9dd8fab6f821e49b8f2cc6ea03d1ac2badc9374351",
     "README.md": "43aac82c2f6b234317c51858163ed5ff9c5941c4cf4240db3248570ff6b6a661",
     "build.yaml": "563bc8d15b5a83a37f9fa668dc44759214461e4794e86109ca70ce4cf58eea03",

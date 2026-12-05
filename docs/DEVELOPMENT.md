@@ -6,7 +6,7 @@ directory is the complete Home Assistant build context. There is no root source
 copy or `addon/` template. See [layout and comparison](SOURCE-LAYOUT.md).
 
 Install [mise](https://mise.jdx.dev/installing-mise.html) (CI uses 2026.12.2),
-Rust 1.100.0, Python 3, C/C++ build tools, CMake, pkg-config and the OpenSSL
+Rust 1.100.1, Python 3, C/C++ build tools, CMake, pkg-config and the OpenSSL
 prerequisites. mise runs tasks with the existing tools on `PATH`. If mise asks
 you to trust the project, review `mise.toml` and run `mise trust` from the root.
 
