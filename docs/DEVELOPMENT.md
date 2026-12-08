@@ -102,10 +102,19 @@ the owner's confirmation separately from automated results.
 
 ## Writing and review
 
-Write commits and PRs in English. Describe the problem and outcome, and include
-the tested commit SHA, exact commands, actual results and material limitations
-in the PR. For Super Board contributions, follow the installed writing standard
+Write commits and PRs in English. Describe the problem and outcome. For Super
+Board contributions, follow the installed writing standard
 at `.claude/skills/super-board/references/writing-standard.md`.
+
+- **Finished-work handoffs:** For each proof, state the exact commit SHA, what
+  was checked (including exact commands), the result, and any gate still open.
+  Note material limitations. Report branch CI, PR merge-tree checks, and tests
+  of the app installed under a real Supervisor as separate proofs.
+- **Delegated sessions:** Make each task brief self-contained: give the exact
+  commit SHA, the authority granted and its limits, the evidence already
+  established, and the gates still open.
+- **Behavior findings:** Put the examined commit SHA next to each claim about
+  current behavior. For explicitly historical tasks, keep the stated pin.
 
 After review and applicable checks pass, use the [documented merge gate](ci-cd.md)
 with the reviewed PR head. Release approval remains separate.
