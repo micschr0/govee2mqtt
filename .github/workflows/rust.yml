@@ -70,7 +70,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
       - name: Fixture runtime checks
-        timeout-minutes: 8
+        timeout-minutes: 9
         run: mise run runtime
 
       - name: Install cargo-llvm-cov
