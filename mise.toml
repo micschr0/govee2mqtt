@@ -50,6 +50,10 @@ run = [
   'cd "{{ vars.source_dir }}" && timeout --kill-after=5s 450s python3 -u ../../scripts/verify-runtime.py "${CARGO_TARGET_DIR:-target}/debug/govee"',
 ]
 
+[tasks.http-negative-control]
+description = "Prove the HTTP opt-in process checks reject injected startup defects"
+run = "python3 scripts/verify-http-negative-control.py"
+
 [tasks.docker]
 description = "Build the ordinary Docker image with the verification profile"
 depends = ["integrity"]

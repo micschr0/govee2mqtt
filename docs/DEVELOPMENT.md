@@ -56,6 +56,14 @@ unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run ru
 For an already built binary, `python3 scripts/verify-runtime.py <binary>` runs
 only the process checks. The proxy observes requests it receives, not all egress.
 
+`mise run http-negative-control` proves the HTTP process assertions can fail. It
+builds a scratch copy of the application tree, injects an unintended default
+HTTP listener, then a server that ignores the configured bind address, and
+requires the unchanged `verify-runtime.py` checks to reject each mutation. It
+rebuilds the pristine binary and refuses to finish on a dirty tree; the scratch
+copy is removed. Prerequisites match `mise run runtime` except for the cloud and
+palette fixtures; expect a few minutes after the first build.
+
 After changing package inputs, from the repository root:
 
 ```sh
