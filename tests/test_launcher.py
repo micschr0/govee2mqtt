@@ -33,6 +33,11 @@ cd() { [[ "$1" = /app ]]; }
 exec() {
     [[ "$*" = "/app/govee serve" ]] || exit 2
     python3 -c 'import json, os, sys; json.dump(dict(os.environ), sys.stdout)' > "$observed"
+    # Recording app mirrors the documented fail-closed env parse for the port.
+    if [[ "${validate_port:-}" = true && ! "${GOVEE_MQTT_PORT:-}" =~ ^[0-9]+$ ]]; then
+        printf 'parsing $GOVEE_MQTT_PORT: invalid digit found in string\n' >&2
+        exit 1
+    fi
 }
 """
 
@@ -95,6 +100,15 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(env["GOVEE_TEMPERATURE_SCALE"], "C")
         self.assertNotIn("GOVEE_HTTP_BIND", env)
+
+    def test_invalid_option_type_reaches_app_parser_without_crash(self):
+        result, env = self.launch(
+            mqtt_host="mqtt.fixture", mqtt_port="not-a-port", validate_port="true",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(env["GOVEE_MQTT_PORT"], "not-a-port")
+        self.assertIn("parsing $GOVEE_MQTT_PORT: invalid digit found in string", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_supervisor_settings_allow_explicit_overrides_and_no_cloud(self):
         result, env = self.launch(broker="available", mqtt_port="2884")

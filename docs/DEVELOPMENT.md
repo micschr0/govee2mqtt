@@ -94,8 +94,9 @@ untested paths; there is no percentage target. For trivial, reversible docs-only
 changes, check the text, links and any changed commands; no regression test is needed.
 
 `tests/test_launcher.py` runs the real `govee2mqtt_security_local/run.sh` with a
-stubbed bashio/Supervisor contract and a recording `exec` target. It covers option
-mapping, MQTT precedence, startup failures and log hygiene. Supervisor schema
+stubbed bashio/Supervisor contract and a recording `exec` target that mirrors the
+app's fail-closed environment parsing. It covers option mapping, MQTT precedence,
+startup failures and log hygiene. Supervisor schema
 validation, a real broker and Supervisor autostart remain real-HA acceptance; see
 [add-on verification](ADDON-VERIFICATION.md).
 
