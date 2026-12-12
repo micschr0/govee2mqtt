@@ -84,13 +84,21 @@ that failed and show it fails before the fix and passes after it.
 
 Choose checks based on what could break and the consequences of failure. For
 example, run `cargo test --locked <test-name>` from the application tree for
-one Rust regression, or `python3 -m unittest discover -s tests -p test_launcher.py -v`
+one Rust regression, or
+`timeout 30s python3 -m unittest discover -s tests -p test_launcher.py -v`
 from the root for launcher behavior. Broaden to `mise run verify` for changes
 that affect multiple layers. Add `mise run runtime` when the change could affect
 startup, MQTT, LAN or cloud recovery. Cover representative success, failure and
 recovery cases where relevant. Use the Rust CI coverage summary to find risky
 untested paths; there is no percentage target. For trivial, reversible docs-only
 changes, check the text, links and any changed commands; no regression test is needed.
+
+`tests/test_launcher.py` runs the real `govee2mqtt_security_local/run.sh` with a
+stubbed bashio/Supervisor contract and a recording `exec` target that mirrors the
+app's fail-closed environment parsing. It covers option mapping, MQTT precedence,
+startup failures and log hygiene. Supervisor schema
+validation, a real broker and Supervisor autostart remain real-HA acceptance; see
+[add-on verification](ADDON-VERIFICATION.md).
 
 Use synthetic accounts, fixtures and disposable storage for automated tests.
 Keep real devices and live cloud credentials out of those tests. If automation

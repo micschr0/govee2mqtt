@@ -33,6 +33,11 @@ cd() { [[ "$1" = /app ]]; }
 exec() {
     [[ "$*" = "/app/govee serve" ]] || exit 2
     python3 -c 'import json, os, sys; json.dump(dict(os.environ), sys.stdout)' > "$observed"
+    # Recording app mirrors the documented fail-closed env parse for the port.
+    if [[ "${validate_port:-}" = true && ! "${GOVEE_MQTT_PORT:-}" =~ ^[0-9]+$ ]]; then
+        printf 'parsing $GOVEE_MQTT_PORT: invalid digit found in string\n' >&2
+        exit 1
+    fi
 }
 """
 
@@ -51,6 +56,11 @@ class LauncherTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=10,
             )
             return result, json.loads(observed.read_text()) if observed.exists() else {}
+
+    def assert_no_secrets(self, result, *values):
+        output = result.stdout + result.stderr
+        for value in values:
+            self.assertNotIn(value, output)
 
     def test_explicit_options_keep_credentials_out_of_logs(self):
         result, env = self.launch(
@@ -74,8 +84,31 @@ class LauncherTest(unittest.TestCase):
             "GOVEE_H60C1_PALETTE_OPTIONS": "/data/options.json",
         })
         self.assertEqual(env["RUST_LOG"], "govee=trace")
-        for value in ["mqtt-secret", "private-email", "line-one", "line-two", "private-key"]:
-            self.assertNotIn(value, result.stdout + result.stderr)
+        self.assert_no_secrets(result, "mqtt-secret", "private-email", "line-one",
+                               "line-two", "private-key")
+
+    def test_secret_leak_check_detects_a_deliberate_leak(self):
+        leaked = subprocess.CompletedProcess(
+            [], 0, stdout="",
+            stderr="Cannot read add-on option govee_password: supervisor-secret",
+        )
+        with self.assertRaises(AssertionError):
+            self.assert_no_secrets(leaked, "supervisor-secret")
+
+    def test_supervisor_default_temperature_scale_maps(self):
+        result, env = self.launch(broker="available", temperature_scale="C")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env["GOVEE_TEMPERATURE_SCALE"], "C")
+        self.assertNotIn("GOVEE_HTTP_BIND", env)
+
+    def test_invalid_option_type_reaches_app_parser_without_crash(self):
+        result, env = self.launch(
+            mqtt_host="mqtt.fixture", mqtt_port="not-a-port", validate_port="true",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(env["GOVEE_MQTT_PORT"], "not-a-port")
+        self.assertIn("parsing $GOVEE_MQTT_PORT: invalid digit found in string", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_supervisor_settings_allow_explicit_overrides_and_no_cloud(self):
         result, env = self.launch(broker="available", mqtt_port="2884")
@@ -83,7 +116,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(env["GOVEE_MQTT_HOST"], "broker.fixture")
         self.assertEqual(env["GOVEE_MQTT_PORT"], "2884")
         self.assertEqual(env["GOVEE_MQTT_PASSWORD"], "supervisor-secret")
-        self.assertNotIn("supervisor-secret", result.stdout + result.stderr)
+        self.assert_no_secrets(result, "supervisor-secret")
         self.assertNotIn("GOVEE_HTTP_BIND", env)
         self.assertNotIn("GOVEE_API_KEY", env)
         self.assertNotIn("GOVEE_MQTT_TLS_CA", env)
@@ -117,12 +150,11 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(env, {})
         self.assertIn("Cannot read add-on option govee_password", result.stderr)
-        self.assertNotIn("mqtt-secret", result.stdout + result.stderr)
-        self.assertNotIn("cloud-secret", result.stdout + result.stderr)
+        self.assert_no_secrets(result, "mqtt-secret", "cloud-secret")
 
     def test_failed_supervisor_credentials_stop_before_starting_bridge(self):
         result, env = self.launch(broker="available", fail_service="password")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(env, {})
         self.assertIn("Cannot read the MQTT service configuration", result.stderr)
-        self.assertNotIn("supervisor-secret", result.stdout + result.stderr)
+        self.assert_no_secrets(result, "supervisor-secret")
