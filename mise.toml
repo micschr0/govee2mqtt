@@ -42,13 +42,13 @@ run = [
 ]
 
 [tasks.runtime]
-description = "Run launcher, cloud recovery and bridge runtime fixture checks"
+description = "Run all bounded hardware-independent runtime checks with evidence"
 depends = ["build"]
-run = [
-  "timeout 30s python3 -m unittest discover -s tests -p test_launcher.py -v",
-  'cd "{{ vars.source_dir }}" && "${CARGO-cargo}" test --locked platform_inventory_recovers_without_replacing_local_identity',
-  'cd "{{ vars.source_dir }}" && timeout --kill-after=5s 450s python3 -u ../../scripts/verify-runtime.py "${CARGO_TARGET_DIR:-target}/debug/govee"',
-]
+run = "python3 scripts/run-runtime-checks.py"
+
+[tasks.runtime-self-test]
+description = "Prove the runtime wrapper records assertion and timeout failures"
+run = "python3 scripts/run-runtime-checks.py --self-test"
 
 [tasks.http-negative-control]
 description = "Prove the HTTP opt-in process checks reject injected startup defects"

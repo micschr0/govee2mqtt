@@ -38,16 +38,40 @@ to check cache behavior with synthetic data and temporary files. When the cloud
 cache file is corrupt, the application leaves it intact and uses an in-memory
 cache: it fetches on a miss and reuses the result under the usual expiration rules.
 
-Run `mise run runtime` on a disposable Linux runner with Python 3, OpenSSL, GNU
-`timeout` and free UDP ports 4001–4003. It checks launcher failures, the Rust
-cloud refresh worker over three outage/recovery cycles, and the bridge process
-with a simulated MQTT broker, LAN lamp and HTTPS proxy. The process check
-covers MQTT reconnect, five pinned discovery identities across bridge
-restarts, LAN commands/readback, HTTP bind failures and startup while cloud
-is unavailable. It compares MQTT payloads, not the Supervisor entity registry.
+Run `mise run runtime` on a disposable Linux runner with Python 3, OpenSSL and
+free UDP ports 4001–4003. The shared entry point
+`scripts/run-runtime-checks.py` applies per-check deadlines and a 40-minute total
+budget to four checks:
+
+- `launcher`: the real `run.sh` against a stubbed bashio/Supervisor contract and
+  a recording `exec`; no services.
+- `cloud-recovery`: the Rust cloud-refresh worker test over synthetic
+  failure/recovery data; no network or credentials.
+- `bridge`: `scripts/verify-runtime.py` with a loopback MQTT broker, UDP lamp,
+  HTTPS proxy and HTTP bind probes; no devices or cloud credentials. It covers
+  HTTP opt-in/bind errors, MQTT discovery across restarts, LAN commands and
+  cloud-outage recovery.
+- `http-negative-control`: a scratch copy with injected HTTP startup defects; it
+  proves the bridge assertions fail instead of silently passing.
+
+`python3 scripts/run-runtime-checks.py --list` prints the exact commands, fixture
+scope and deadlines. Each check starts only its own loopback fixtures; the
+wrapper kills the whole child process group on timeout, and the suites remove
+their temporary files and sockets. Evidence is written to
+`target/runtime-logs/<source-sha>/summary.txt` plus one log per check; set
+`GOVEE_RUNTIME_LOG_DIR` to choose another root. Logs are redacted and the source
+SHA is retained. The HTTP negative control refuses a dirty working tree, so
+commit before running the full entry point.
+
+`mise run runtime-self-test` deliberately exercises an assertion failure and a
+timeout through the same wrapper and fails unless both are recorded with
+redacted logs and the source SHA. CI runs it before the real checks; when a
+runtime check fails, the runtime job uploads the evidence directory as an
+artifact. It compares MQTT payloads, not the Supervisor entity registry.
+
 With `CARGO_TARGET_DIR` set, the process checks use its `debug/govee` binary.
-Relative target paths resolve from the application source directory.
-For network isolation, fetch the locked dependencies first:
+Relative target paths resolve from the application source directory. For network
+isolation, fetch the locked dependencies first:
 
 ```sh
 unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run runtime'
@@ -56,13 +80,13 @@ unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run ru
 For an already built binary, `python3 scripts/verify-runtime.py <binary>` runs
 only the process checks. The proxy observes requests it receives, not all egress.
 
-`mise run http-negative-control` proves the HTTP process assertions can fail. It
-builds a scratch copy of the application tree, injects an unintended default
-HTTP listener, then a server that ignores the configured bind address, and
-requires the unchanged `verify-runtime.py` checks to reject each mutation. It
-rebuilds the pristine binary and refuses to finish on a dirty tree; the scratch
-copy is removed. Prerequisites match `mise run runtime` except for the cloud and
-palette fixtures; expect a few minutes after the first build.
+`mise run http-negative-control` runs only the HTTP negative control. It builds a
+scratch copy of the application tree, injects an unintended default HTTP
+listener, then a server that ignores the configured bind address, and requires
+the unchanged `verify-runtime.py` checks to reject each mutation. It rebuilds
+the pristine binary and refuses to finish on a dirty tree; the scratch copy is
+removed. Prerequisites match `mise run runtime` except for the cloud and palette
+fixtures; expect a few minutes after the first build.
 
 After changing package inputs, from the repository root:
 
