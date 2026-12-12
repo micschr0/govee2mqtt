@@ -2,15 +2,17 @@
 
 | Workflow | Checks |
 | --- | --- |
-| `rust.yml` | Formatting, Clippy, Rustdoc, tests, build, fixture runtime checks and coverage |
+| `rust.yml` | Formatting, Clippy, Rustdoc, tests, build and coverage; a separate runtime job runs the bounded fixture entry point and uploads redacted evidence with the source SHA on failure |
 | `security.yml` | Actionlint, ShellCheck for the launcher and scripts, Cargo Audit and Gitleaks |
 | `store-integrity.yml` | Package checksums and consistency of `SOURCE.json` / `SOURCE_TAG` |
 | `package-verify.yml` | Ordinary Docker and add-on verification builds on native amd64 and arm64 runners; offline CLI smoke checks, no registry push |
 | `renovate.yml` | Scheduled or manual Renovate runs; requires `RENOVATE_APP_ID` and `RENOVATE_PRIVATE_KEY` |
 
 Rust CI runs on application and add-on packaging changes, root Dockerfile and
-ignore rules, `mise.toml`, scripts, tests and its workflow. Integrity CI checks the
-same package and exercises stale-input/version and persistence regressions.
+ignore rules, `mise.toml`, scripts, launcher sources, test fixtures and its
+workflow, so runtime changes rerun both the ordinary gates and the runtime job.
+Integrity CI checks the same package and exercises stale-input/version and
+persistence regressions.
 Cargo Audit also runs weekly. Pushes to `stable/*` run the release candidate
 checks on the pushed SHA without a pull request, tag or publishing workflow.
 Renovate is maintenance automation, not a candidate gate; do not dispatch it

@@ -69,10 +69,6 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-      - name: Fixture runtime checks
-        timeout-minutes: 9
-        run: mise run runtime
-
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
@@ -89,3 +85,45 @@ jobs:
             cat "$RUNNER_TEMP/coverage-summary.txt"
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  runtime:
+    # Separate from the ordinary Cargo gates so runtime diagnostics stay
+    # available when source checks fail, and failure evidence can be uploaded.
+    name: runtime fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: govee2mqtt_security_local/local-source
+          cache-on-failure: true
+      - name: Install mise
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: '2026.12.2'
+          install: false
+          cache: false
+          add_shims_to_path: false
+          env: false
+      - name: Prove the wrapper records failures
+        run: mise run runtime-self-test
+      - name: Run bounded runtime checks
+        env:
+          GOVEE_RUNTIME_LOG_DIR: ${{ runner.temp }}/runtime-logs
+        run: mise run runtime
+      - name: Upload runtime evidence
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: runtime-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/runtime-logs
+          if-no-files-found: ignore
+          retention-days: 14
