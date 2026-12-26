@@ -1,5 +1,16 @@
 # Changes
 
+## 2026.12.26
+
+- Validate the Supervisor MQTT service before probing: reject invalid ports and
+  require explicit `mqtt_host` and `mqtt_tls_ca` settings for a TLS broker. An
+  `mqtt_port` override is probed directly instead of the service port.
+- Preserve existing H60C1 palette scenes when the add-on options file cannot be
+  read or parsed. A valid empty palette list still removes scenes.
+- Add verification coverage for default add-on container startup and MQTT
+  discovery persistence across bridge restarts. These tests do not change
+  runtime behavior.
+
 ## 2026.12.01
 
 - Add optional H60C1 color palettes in the add-on configuration. Save and
