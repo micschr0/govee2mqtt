@@ -8,9 +8,35 @@ use `scan`. See [LAN](LAN.md).
 
 ## Devices unavailable in Home Assistant
 
-Check the broker connection and bridge/Home Assistant logs for `gv2mqtt` or
-`mqtt`. Then use the bridge device's “Purge Caches” button.
-Remove stale MQTT devices and rediscover them only if needed.
+**Broker connection.** In the bridge log, look for `Connected to mqtt broker`
+and any later `MQTT disconnected with reason=` messages. The add-on's
+`MQTT broker is ready!` confirms only that its TCP probe succeeded. If the
+connection fails, check the broker log and the
+[MQTT configuration](CONFIG.md#mqtt-configuration). The bridge and Home
+Assistant must use the same broker.
+
+**MQTT discovery.** Use Home Assistant's MQTT topic listener to watch
+`homeassistant/sensor/global-version/config` before restarting the bridge.
+Replace `homeassistant` if the bridge uses a custom discovery prefix. The
+bridge sends its Version sensor config even if no LAN device responds.
+Normal discovery configs are not retained, so listening after startup can
+miss them. If the config does not arrive, check the bridge log for
+registration errors and verify broker publish and subscribe permissions.
+If it arrives but the sensor is missing, check that discovery is enabled in
+Home Assistant with the same prefix, and check its MQTT log for errors.
+
+For rediscovery after a Home Assistant restart, change its
+[MQTT Birth settings](https://www.home-assistant.io/integrations/mqtt/#birth-and-last-will-messages)
+only if Birth is disabled or its topic differs from `<prefix>/status`.
+Enable Birth on that topic, using the bridge's discovery prefix. On receiving
+any message there, the bridge waits 15 seconds and republishes discovery.
+
+**LAN reachability.** An `online` message on `gv2mqtt/availability` reports
+the bridge's status only. For a missing or unresponsive LAN device, check the
+bridge's startup log for the device's `LAN API: ip=` entry and follow the
+[LAN troubleshooting steps](LAN.md#if-discovery-fails).
+
+Before sharing log excerpts, remove broker credentials and other sensitive data.
 
 ## Segments cannot be switched off
 

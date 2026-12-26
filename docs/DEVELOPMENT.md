@@ -38,16 +38,40 @@ to check cache behavior with synthetic data and temporary files. When the cloud
 cache file is corrupt, the application leaves it intact and uses an in-memory
 cache: it fetches on a miss and reuses the result under the usual expiration rules.
 
-Run `mise run runtime` on a disposable Linux runner with Python 3, OpenSSL, GNU
-`timeout` and free UDP ports 4001–4003. It checks launcher failures, the Rust
-cloud refresh worker over three outage/recovery cycles, and the bridge process
-with a simulated MQTT broker, LAN lamp and HTTPS proxy. The process check
-covers MQTT reconnect, five pinned discovery identities across bridge
-restarts, LAN commands/readback, HTTP bind failures and startup while cloud
-is unavailable. It compares MQTT payloads, not the Supervisor entity registry.
+Run `mise run runtime` on a disposable Linux runner with Python 3, OpenSSL and
+free UDP ports 4001–4003. The shared entry point
+`scripts/run-runtime-checks.py` applies per-check deadlines and a 40-minute total
+budget to four checks:
+
+- `launcher`: the real `run.sh` against a stubbed bashio/Supervisor contract and
+  a recording `exec`; no services.
+- `cloud-recovery`: the Rust cloud-refresh worker test over synthetic
+  failure/recovery data; no network or credentials.
+- `bridge`: `scripts/verify-runtime.py` with a loopback MQTT broker, UDP lamp,
+  HTTPS proxy and HTTP bind probes; no devices or cloud credentials. It covers
+  HTTP opt-in/bind errors, MQTT discovery across restarts, LAN commands and
+  cloud-outage recovery.
+- `http-negative-control`: a scratch copy with injected HTTP startup defects; it
+  proves the bridge assertions fail instead of silently passing.
+
+`python3 scripts/run-runtime-checks.py --list` prints the exact commands, fixture
+scope and deadlines. Each check starts only its own loopback fixtures; the
+wrapper kills the whole child process group on timeout, and the suites remove
+their temporary files and sockets. Evidence is written to
+`target/runtime-logs/<source-sha>/summary.txt` plus one log per check; set
+`GOVEE_RUNTIME_LOG_DIR` to choose another root. Logs are redacted and the source
+SHA is retained. The HTTP negative control refuses a dirty working tree, so
+commit before running the full entry point.
+
+`mise run runtime-self-test` deliberately exercises an assertion failure and a
+timeout through the same wrapper and fails unless both are recorded with
+redacted logs and the source SHA. CI runs it before the real checks; when a
+runtime check fails, the runtime job uploads the evidence directory as an
+artifact. It compares MQTT payloads, not the Supervisor entity registry.
+
 With `CARGO_TARGET_DIR` set, the process checks use its `debug/govee` binary.
-Relative target paths resolve from the application source directory.
-For network isolation, fetch the locked dependencies first:
+Relative target paths resolve from the application source directory. For network
+isolation, fetch the locked dependencies first:
 
 ```sh
 unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run runtime'
@@ -55,6 +79,14 @@ unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run ru
 
 For an already built binary, `python3 scripts/verify-runtime.py <binary>` runs
 only the process checks. The proxy observes requests it receives, not all egress.
+
+`mise run http-negative-control` runs only the HTTP negative control. It builds a
+scratch copy of the application tree, injects an unintended default HTTP
+listener, then a server that ignores the configured bind address, and requires
+the unchanged `verify-runtime.py` checks to reject each mutation. It rebuilds
+the pristine binary and refuses to finish on a dirty tree; the scratch copy is
+removed. Prerequisites match `mise run runtime` except for the cloud and palette
+fixtures; expect a few minutes after the first build.
 
 After changing package inputs, from the repository root:
 
@@ -84,13 +116,21 @@ that failed and show it fails before the fix and passes after it.
 
 Choose checks based on what could break and the consequences of failure. For
 example, run `cargo test --locked <test-name>` from the application tree for
-one Rust regression, or `python3 -m unittest discover -s tests -p test_launcher.py -v`
+one Rust regression, or
+`timeout 30s python3 -m unittest discover -s tests -p test_launcher.py -v`
 from the root for launcher behavior. Broaden to `mise run verify` for changes
 that affect multiple layers. Add `mise run runtime` when the change could affect
 startup, MQTT, LAN or cloud recovery. Cover representative success, failure and
 recovery cases where relevant. Use the Rust CI coverage summary to find risky
 untested paths; there is no percentage target. For trivial, reversible docs-only
 changes, check the text, links and any changed commands; no regression test is needed.
+
+`tests/test_launcher.py` runs the real `govee2mqtt_security_local/run.sh` with a
+stubbed bashio/Supervisor contract and a recording `exec` target that mirrors the
+app's fail-closed environment parsing. It covers option mapping, MQTT precedence,
+startup failures and log hygiene. Supervisor schema
+validation, a real broker and Supervisor autostart remain real-HA acceptance; see
+[add-on verification](ADDON-VERIFICATION.md).
 
 Use synthetic accounts, fixtures and disposable storage for automated tests.
 Keep real devices and live cloud credentials out of those tests. If automation
@@ -102,10 +142,19 @@ the owner's confirmation separately from automated results.
 
 ## Writing and review
 
-Write commits and PRs in English. Describe the problem and outcome, and include
-the tested commit SHA, exact commands, actual results and material limitations
-in the PR. For Super Board contributions, follow the installed writing standard
+Write commits and PRs in English. Describe the problem and outcome. For Super
+Board contributions, follow the installed writing standard
 at `.claude/skills/super-board/references/writing-standard.md`.
+
+- **Finished-work handoffs:** For each proof, state the exact commit SHA, what
+  was checked (including exact commands), the result, and any gate still open.
+  Note material limitations. Report branch CI, PR merge-tree checks, and tests
+  of the app installed under a real Supervisor as separate proofs.
+- **Delegated sessions:** Make each task brief self-contained: give the exact
+  commit SHA, the authority granted and its limits, the evidence already
+  established, and the gates still open.
+- **Behavior findings:** Put the examined commit SHA next to each claim about
+  current behavior. For explicitly historical tasks, keep the stated pin.
 
 After review and applicable checks pass, use the [documented merge gate](ci-cd.md)
 with the reviewed PR head. Release approval remains separate.
