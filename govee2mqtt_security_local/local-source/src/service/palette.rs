@@ -98,15 +98,15 @@ impl Palettes {
         let Some(path) = path else {
             return Self::default();
         };
-        let entries = match fs::read(&path) {
-            Ok(data) => Self::parse(&data).unwrap_or_else(|err| {
-                log::warn!("H60C1 palettes disabled: {err:#}");
-                BTreeMap::new()
-            }),
-            Err(err) if err.kind() == ErrorKind::NotFound => BTreeMap::new(),
+        let entries = match fs::read(&path)
+            .context("could not read add-on options")
+            .and_then(|data| Self::parse(&data))
+        {
+            Ok(entries) => entries,
             Err(err) => {
-                log::warn!("H60C1 palettes disabled: could not read add-on options: {err}");
-                BTreeMap::new()
+                log::warn!("H60C1 palettes disabled: {err:#}");
+                // A failed load is not an instruction to remove existing scenes.
+                return Self::default();
             }
         };
         Self {
@@ -122,9 +122,12 @@ impl Palettes {
             h60c1_palettes: Vec<Value>,
         }
 
-        let options: Options = serde_json::from_slice(data).map_err(|_| {
-            anyhow::anyhow!("expected an add-on options object with a palette list")
-        })?;
+        // Serde also accepts positional arrays for structs; options must be an object.
+        let options: Options = match data.iter().find(|byte| !byte.is_ascii_whitespace()) {
+            Some(b'{') => serde_json::from_slice(data).ok(),
+            _ => None,
+        }
+        .context("expected an add-on options object with a palette list")?;
         let mut entries = BTreeMap::new();
         for (index, entry) in options.h60c1_palettes.into_iter().enumerate() {
             let number = index + 1;
@@ -259,6 +262,58 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(Palettes::parse(br#"{"h60c1_palettes":{}}"#).is_err());
+    }
+
+    #[test]
+    fn failed_options_load_leaves_existing_discovery_journal_disabled_and_intact() {
+        let directory =
+            std::env::temp_dir().join(format!("govee-palettes-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let options = directory.join("options.json");
+        let journal = directory.join("h60c1-palette-discovery.json");
+        let seeded =
+            b"[\"homeassistant/scene/gv2mqtt-h60c1-palette-00000000000000ab-evening/config\"]\n";
+        fs::write(&journal, seeded).unwrap();
+
+        let assert_disabled = || {
+            let palettes = Palettes::from_addon_options(Some(options.clone()));
+            assert!(palettes.entries.is_empty() && palettes.journal.is_none());
+            assert_eq!(fs::read(&journal).unwrap(), seeded);
+        };
+        assert_disabled(); // Missing file.
+        fs::create_dir(&options).unwrap();
+        assert_disabled(); // A directory cannot be read as an options file.
+        fs::remove_dir(&options).unwrap();
+        for data in [b"{".as_slice(), b"[]", br#"{"h60c1_palettes":{}}"#] {
+            fs::write(&options, data).unwrap();
+            assert_disabled();
+        }
+
+        fs::write(
+            &options,
+            br##"{"h60c1_palettes":[{"device":"00:00:00:00:00:00:00:AB","key":"evening",
+                 "name":"Evening","segment_1":"#123456"}]}"##,
+        )
+        .unwrap();
+        let recovered = Palettes::from_addon_options(Some(options.clone()));
+        assert_eq!(recovered.journal.as_ref(), Some(&journal));
+        let (id, key) = recovered.entries.keys().next().unwrap();
+        let topic = format!("homeassistant/scene/{}/config", scene_id(id, key));
+        assert_eq!(
+            read_discovery_topics(&journal).unwrap(),
+            BTreeSet::from([topic])
+        );
+
+        for valid_empty in [
+            br#"{"temperature_scale":"C"}"#.as_slice(),
+            br#"{"h60c1_palettes":[]}"#,
+        ] {
+            fs::write(&options, valid_empty).unwrap();
+            let palettes = Palettes::from_addon_options(Some(options.clone()));
+            assert!(palettes.entries.is_empty());
+            assert_eq!(palettes.journal.as_ref(), Some(&journal));
+        }
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
