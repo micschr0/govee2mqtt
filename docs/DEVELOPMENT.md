@@ -80,6 +80,46 @@ unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run ru
 For an already built binary, `python3 scripts/verify-runtime.py <binary>` runs
 only the process checks. The proxy observes requests it receives, not all egress.
 
+### MQTT discovery restart evidence
+
+For [#4](https://github.com/micschr0/govee2mqtt/issues/4), the process runner
+checks the initial start and three sequential restarts using one disposable
+Bridge data directory and one loopback broker listener. The simulated H6072
+starts each run with the same scan response and LAN state. The Bridge runs
+`serve --no-multicast --scan 127.0.0.1` with cloud disabled. The last restart
+also checks explicit loopback HTTP and a blank cloud key; the discovery inputs
+stay the same. The broker speaks MQTT 3.1.1 and does not store sessions or
+retained messages. Each start must publish the five pinned local topic/unique
+ID/device identifier tuples under `homeassistant`. The runner compares the
+full payload bytes from registration through LAN readback, with no fields
+normalized. Identical republishes of one topic are allowed; extra or missing
+topics, duplicate unique IDs and changed payloads fail the check. The separate
+H60C1 palette test checks empty retained QoS 1 cleanup publishes and their
+acknowledgment; normal discovery configs are non-retained QoS 0 publishes.
+
+From a clean test checkout with locked dependencies cached, embed its full SHA
+in the Bridge build and keep the output of the successful isolated run:
+
+```sh
+set -e
+export GOVEE_CI_TAG="$(git rev-parse --verify HEAD)"
+unshare -Urn sh -c 'ip link set lo up && CARGO_NET_OFFLINE=true exec mise run runtime' \
+  > mqtt-runtime.log 2>&1
+sed -n 's/^MQTT_DISCOVERY_EVIDENCE //p' mqtt-runtime.log |
+  python3 -m json.tool > mqtt-discovery-restarts.json
+```
+
+The JSON records the build version from MQTT, exact synthetic LAN fixture,
+discovery prefix, expected and observed identity sets, and unmodified payloads.
+The four full payload sets matched byte for byte, so the record stores their
+common content once. The historical [H6022 results](security/TEST-MATRIX.md)
+use a different input, and their referenced baseline and patch JSON files are
+absent from this checkout. The pinned upstream commit
+`6f5a8449ca63da8bdc7cc696288a993681ff2a69` could not resolve its locked `arc-swap`
+dependency offline. Same-input upstream comparison and
+[Home Assistant registry acceptance](qa/manual-acceptance.md#mqtt-discovery-registry-gate)
+remain open for #4.
+
 `mise run http-negative-control` runs only the HTTP negative control. It builds a
 scratch copy of the application tree, injects an unintended default HTTP
 listener, then a server that ignores the configured bind address, and requires

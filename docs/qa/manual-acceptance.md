@@ -144,6 +144,34 @@ effect. When readback is unavailable, say so and retain the physical check.
 These are handoff instructions, not executed tests or additional dependencies.
 Keep each ticket's existing ACs, dependencies and historical original evidence.
 
+### MQTT discovery registry gate
+
+For [#4](https://github.com/micschr0/govee2mqtt/issues/4), use an authorized
+disposable Home Assistant instance and a real disposable MQTT broker with the
+exact candidate. The [automated protocol check](../DEVELOPMENT.md#mqtt-discovery-restart-evidence)
+does not exercise the Home Assistant registry.
+
+1. Record the full candidate SHA and artifact digest, Home Assistant Core
+   version (and Supervisor if applicable), MQTT broker version, discovery
+   prefix, exact fixture and expected entity set. Use the same supported
+   fixture and inputs as the protocol comparison. Keep Govee credentials
+   unset. Capture the scoped registry before starting the Bridge.
+2. Start the broker capture before the first Bridge start. Record incoming
+   discovery PUBLISH payloads and their original retain flags. After registration
+   settles, save the scoped entity registry snapshot and count. Record each
+   entity's domain, entity ID, unique ID and device association (including
+   disabled entries). Confirm the registered set matches the expected
+   identities and has no duplicates.
+3. Stop and start only the Bridge three times, sequentially, leaving its data,
+   options, Home Assistant and the broker in place. After each start settles,
+   save a new broker capture, registry snapshot and count. Compare all three
+   registry snapshots with the first start: every expected entity keeps its
+   ID, unique ID and device association, the count is unchanged, and no
+   additional or duplicate registry entry appears.
+4. Preserve redacted captures and snapshots for all four starts with the
+   report. Restore or dispose of the isolated setup. Until the snapshots and
+   counts have been observed on the candidate, the registry gate stays pending.
+
 ### Local-first checks on a supported lamp
 
 1. On a disposable Home Assistant instance, record the candidate image, SHA,
